@@ -4,7 +4,7 @@ import {gspnClient, gspnQueryClient} from '../../automation/gspn-client.js';
 
 const DEBUG_DIR = 'debug';
 // 文件名由我们自己生成（时间戳_任务名），这里再挡一次目录穿越
-const DEBUG_FILE_PATTERN = /^[A-Za-z0-9_-]+\.(png|html)$/;
+const DEBUG_FILE_PATTERN = /^[A-Za-z0-9_-]+\.(png|html|json)$/;
 
 const LOGIN_CLIENTS = {
     workflow: gspnClient,
@@ -467,11 +467,34 @@ export async function debugListController(req, res) {
             return res.json({success: true, files: []});
         }
 
-        const files = fs.readdirSync(DEBUG_DIR)
-            .filter((name) => DEBUG_FILE_PATTERN.test(name))
+        const names = fs.readdirSync(DEBUG_DIR).filter((name) => DEBUG_FILE_PATTERN.test(name));
+
+        // 同一次失败的 png/html/json 共用一个 base，错误信息从 json 边车里读，挂到每个文件上
+        const errorsByBase = {};
+        for (const name of names) {
+            if (!name.endsWith('.json')) continue;
+            try {
+                const info = JSON.parse(fs.readFileSync(path.join(DEBUG_DIR, name), 'utf8'));
+                errorsByBase[name.replace(/\.json$/, '')] = {
+                    message: info.message ?? null,
+                    stack: info.stack ?? null,
+                    url: info.url ?? null
+                };
+            } catch {
+                // 边车坏了就当没有，不影响列表
+            }
+        }
+
+        const files = names
             .map((name) => {
                 const stat = fs.statSync(path.join(DEBUG_DIR, name));
-                return {name, size: stat.size, modifiedAt: stat.mtime.toISOString()};
+                const base = name.replace(/\.(png|html|json)$/, '');
+                return {
+                    name,
+                    size: stat.size,
+                    modifiedAt: stat.mtime.toISOString(),
+                    ...(errorsByBase[base] ?? {message: null, stack: null, url: null})
+                };
             })
             .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
 

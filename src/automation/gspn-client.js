@@ -273,6 +273,15 @@ class GspnClient {
             }
             fs.writeFileSync(path.join(dir, `${base}.html`), chunks.join('\n'));
 
+            // 错误信息单独存一份，列表接口读这个就够了，不用去翻几百 KB 的 HTML
+            fs.writeFileSync(path.join(dir, `${base}.json`), JSON.stringify({
+                label,
+                message: error?.message ?? String(error),
+                stack: error?.stack ?? null,
+                at: new Date().toISOString(),
+                url: page.url()
+            }, null, 2));
+
             this.pruneDebugDir(dir);
 
             console.error(`📸 Saved failure artifacts: ${base}.png / ${base}.html`);
@@ -290,7 +299,7 @@ class GspnClient {
                 .map((name) => ({name, time: fs.statSync(path.join(dir, name)).mtimeMs}))
                 .sort((a, b) => b.time - a.time);
 
-            for (const file of files.slice(this.config.debugKeep * 2)) {
+            for (const file of files.slice(this.config.debugKeep * 3)) {
                 fs.unlinkSync(path.join(dir, file.name));
             }
         } catch (e) {
