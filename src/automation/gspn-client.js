@@ -17,7 +17,7 @@ import {getJobInfo} from "./tasks/get-job-info.js";
 import {uploadJobAttachments} from "./tasks/upload-job-attachments.js";
 import {searchPartsByModel} from "./tasks/search-parts-by-model.js";
 import {getJobSheet} from "./tasks/get-job-sheet.js";
-import {getJobList} from "./tasks/get-job-list.js";
+import {getJobList, getCancelledJobs} from "./tasks/get-job-list.js";
 import {resetJob} from "./tasks/reset-job.js";
 import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
 
@@ -376,6 +376,19 @@ class GspnClient {
             this.isBusy = false;
             // 搜索结果页比较重，顺手换一个干净的 business page
             await this.keepAliveOnce('[getJobList]');
+        }
+    }
+
+    /** 列出时间窗内被取消的 SO（ST050/051/052），补对账的盲区。 */
+    async getCancelledJobs(range) {
+        this.isBusy = true;
+        try {
+            return await this.withBusinessPage(async (businessPage) => {
+                return await getCancelledJobs(businessPage, range);
+            }, 'getCancelledJobs');
+        } finally {
+            this.isBusy = false;
+            await this.keepAliveOnce('[getCancelledJobs]');
         }
     }
 

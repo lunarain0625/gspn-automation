@@ -547,3 +547,23 @@ export async function getJobListController(req, res) {
         return res.status(500).json({success: false, message: error.message});
     }
 }
+
+
+/**
+ * GET /internal/get-cancelled-jobs?from=YYYY-MM-DD&to=YYYY-MM-DD
+ * 窗口最长 31 天，默认最近 30 天。
+ */
+export async function getCancelledJobsController(req, res) {
+    try {
+        const {from, to} = req.query;
+        await gspnQueryClient.init();
+        const result = await gspnQueryClient.getCancelledJobs({
+            from: typeof from === 'string' && from ? from : undefined,
+            to: typeof to === 'string' && to ? to : undefined,
+        });
+        return res.json(result);
+    } catch (error) {
+        console.error('getCancelledJobsController error:', error);
+        return res.status(500).json({success: false, message: error.message});
+    }
+}

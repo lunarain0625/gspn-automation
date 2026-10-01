@@ -14,6 +14,16 @@
 
 const STATUS_FILTERS = ['ALL', 'ST035'];
 
+/**
+ * 取消单不在 Quick Search 的任何选项里，要走同一页面的「详细搜索」模式：
+ * 页面全局 searchOption=0，用 status2 + req_date_from1/to1（窗口最长 31 天，
+ * 超了页面会 alert 并中止），displaySearch(page, 0) 的第一个参数是页码。
+ * 详细模式会分页，所以要翻页直到凑够 Total。
+ */
+const CANCELLED_STATUSES = ['ST050', 'ST051', 'ST052'];
+const DETAILED_MAX_WINDOW_DAYS = 31;
+const DETAILED_MAX_PAGES = 20;
+
 // Service Order Light 页面结果表的 Status / Reason 列只有文字没有代码。
 // 这两张表来自页面 status2 / reason1 下拉（Samsung 固定码），用文字反查代码。
 const STATUS_CODE_BY_LABEL = {
@@ -167,6 +177,94 @@ async function parseResultTable(rightFrame) {
 
         return {total, jobs};
     });
+}
+
+function toGspnDate(value) {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) throw new Error(`❌ Invalid date: ${value}`);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+}
+
+async function runDetailedSearch(businessPage, rightFrame, status2, fromStr, toStr, page) {
+    await rightFrame.locator('body').evaluate(({status2, fromStr, toStr, page}) => {
+        const w = window;
+        w.searchOption = 0;                                  // 切到详细模式
+        const panel = document.getElementById('table02');    // 详细面板默认隐藏
+        if (panel) panel.style.display = '';
+        document.querySelector('select[name="asc_code"]').value = '';   // --ALL-- 两个账号
+        document.querySelector('select[name="status2"]').value = status2;
+        document.querySelector('[name="req_date_from1"]').value = fromStr;
+        document.querySelector('[name="req_date_to1"]').value = toStr;
+        w.displaySearch(page, 0);
+    }, {status2, fromStr, toStr, page});
+
+    const loading = rightFrame.locator('#progressloading');
+    await loading.waitFor({state: 'visible', timeout: 3000}).catch(() => {});
+    await loading.waitFor({state: 'hidden', timeout: 30000}).catch(() => {});
+    await businessPage.waitForTimeout(1000);
+}
+
+/**
+ * 列出一段时间内被取消的 SO（ST050 Triage / ST051 Agent / ST052 ASC）。
+ * 用途：对账时发现 GSPN 侧的取消 —— 这些单既不在 ALL 也不在 ST035 里，
+ * 以前被 get-job-status 映射成 GOOD_DELIVERED 丢掉了。
+ */
+export async function getCancelledJobs(businessPage, {from, to} = {}) {
+    const toDate = to ? new Date(to) : new Date();
+    const fromDate = from ? new Date(from) : new Date(toDate.getTime() - 30 * 86400000);
+    const days = Math.round((toDate - fromDate) / 86400000);
+
+    if (days < 0 || days > DETAILED_MAX_WINDOW_DAYS) {
+        throw new Error(`❌ Date window must be 0-${DETAILED_MAX_WINDOW_DAYS} days (got ${days})`);
+    }
+
+    const fromStr = toGspnDate(fromDate);
+    const toStr = toGspnDate(toDate);
+
+    const rightFrame = await openServiceOrderManagementLight(businessPage);
+
+    const jobsByVendorRa = new Map();
+    const summary = {};
+
+    for (const status2 of CANCELLED_STATUSES) {
+        let total = null;
+        let parsed = 0;
+
+        for (let page = 1; page <= DETAILED_MAX_PAGES; page++) {
+            await runDetailedSearch(businessPage, rightFrame, status2, fromStr, toStr, page);
+            const result = await parseResultTable(rightFrame);
+
+            if (result.error) throw new Error(`❌ ${result.error} (status2=${status2})`);
+
+            total = result.total ?? 0;
+            let added = 0;
+
+            for (const job of result.jobs) {
+                if (jobsByVendorRa.has(job.vendorRa)) continue;
+                jobsByVendorRa.set(job.vendorRa, {
+                    ...job,
+                    status: STATUS_CODE_BY_LABEL[job.statusText] ?? null,
+                    reason: job.reasonText ? (REASON_CODE_BY_LABEL[job.reasonText] ?? null) : null,
+                    statusFilter: status2,
+                });
+                added++;
+            }
+            parsed += added;
+
+            // 空页 / 凑够了 / 这页没新东西 → 不用再翻
+            if (result.jobs.length === 0 || parsed >= total || added === 0) break;
+        }
+
+        summary[status2] = {total, parsed};
+    }
+
+    return {
+        success: true,
+        window: {from: fromStr, to: toStr},
+        summary,
+        jobs: [...jobsByVendorRa.values()],
+    };
 }
 
 export async function getJobList(businessPage, statusFilters = STATUS_FILTERS) {
