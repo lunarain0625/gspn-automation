@@ -17,6 +17,7 @@ import {getJobInfo} from "./tasks/get-job-info.js";
 import {uploadJobAttachments} from "./tasks/upload-job-attachments.js";
 import {searchPartsByModel} from "./tasks/search-parts-by-model.js";
 import {getJobSheet} from "./tasks/get-job-sheet.js";
+import {getJobList} from "./tasks/get-job-list.js";
 import {resetJob} from "./tasks/reset-job.js";
 import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
 
@@ -361,6 +362,20 @@ class GspnClient {
             }, 'getJobInfo');
         } finally {
             this.isBusy = false;
+        }
+    }
+
+    /** 一次搜索拿全部未交付 SO 的状态，供状态对账用（代替逐条 getJobStatus）。 */
+    async getJobList(statusFilters) {
+        this.isBusy = true;
+        try {
+            return await this.withBusinessPage(async (businessPage) => {
+                return await getJobList(businessPage, statusFilters);
+            }, 'getJobList');
+        } finally {
+            this.isBusy = false;
+            // 搜索结果页比较重，顺手换一个干净的 business page
+            await this.keepAliveOnce('[getJobList]');
         }
     }
 

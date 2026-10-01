@@ -526,3 +526,24 @@ export async function debugFileController(req, res) {
         return res.status(500).json({success: false, message: error.message});
     }
 }
+
+
+/**
+ * GET /internal/get-job-list?status=ALL,ST035
+ * 列出未交付 SO 的状态，一次搜索覆盖所有 case。status 省略则两种都搜。
+ */
+export async function getJobListController(req, res) {
+    try {
+        const raw = typeof req.query.status === 'string' ? req.query.status : '';
+        const filters = raw
+            ? raw.split(',').map((s) => s.trim()).filter(Boolean)
+            : undefined;
+
+        await gspnQueryClient.init();
+        const result = await gspnQueryClient.getJobList(filters);
+        return res.json(result);
+    } catch (error) {
+        console.error('getJobListController error:', error);
+        return res.status(500).json({success: false, message: error.message});
+    }
+}
