@@ -53,7 +53,7 @@ export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkW
         if (!deviceModel) {
             return {
                 success: false,
-                message: '❌ Failed to get device info. Please check the serial number or try again.'
+                message: `GSPN found no model for serial / IMEI ${serialNumber}. Check the number and try again.`
             }
         }
 

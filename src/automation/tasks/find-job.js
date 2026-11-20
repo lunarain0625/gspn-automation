@@ -45,7 +45,7 @@ export async function findJob(businessPage, data) {
         target: editLink,
         page: businessPage,
         maxAttempts: 3,
-        actionLabel: 'Search',
+        actionLabel: `Search service order ${data.vendorRa}`,
         readyTimeoutMs: 5000
     })
 
@@ -60,9 +60,7 @@ export async function findJob(businessPage, data) {
             success: true,
         };
     } catch (e) {
-        return {
-            success: false,
-            error: 'SERVICE ORDER DETAIL INFORMATION did not appear (page may not have refreshed)',
-        };
+        // 调用方都直接往下走，不看返回值，所以这里必须抛错，否则后面的步骤会在错的页面上乱点
+        throw new Error(`Could not open service order ${data.vendorRa}: SERVICE ORDER DETAIL INFORMATION did not appear`);
     }
 }

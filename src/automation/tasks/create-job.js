@@ -77,7 +77,7 @@ async function fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobN
     if (dialog) {
         const dialogMessage = await dialog.message();
         if (dialogMessage.includes('Invaild IMEI No.')) {
-            throw new Error('❌ Invalid IMEI number');
+            throw new Error(`GSPN: ${dialogMessage.replace(/\s+/g, ' ').trim()} (serial / IMEI: ${data.productSerialNumber})`);
         }
     }
 
@@ -296,7 +296,7 @@ async function runWarrantyCheck(businessPage, rightContentsFrame, data) {
     const checkResult = await readWarrantyResult();
 
     if (!checkResult) {
-        throw new Error('Warranty check result not found');
+        throw new Error('Warranty check returned no result (IN_OUT_WTY is empty after Warranty Check)');
     }
 
     if (data.warrantyType === 'IW') {
@@ -345,7 +345,7 @@ export async function createJob(businessPage, data, repeat = false) {
     const {checkResult, overseasModel} = await runWarrantyCheck(businessPage, rightContentsFrame, data);
     console.log('Warranty Check Result:', checkResult);
     if (checkResult !== data.warrantyType) {
-        throw new Error('❌ Warranty check failed');
+        throw new Error(`Warranty check mismatch: GSPN says ${checkResult || '(no result)'}, case is ${data.warrantyType || '(not set)'}`);
     }
 
     const page2 = await openCustomerPopup(businessPage, rightContentsFrame);

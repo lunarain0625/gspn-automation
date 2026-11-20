@@ -54,7 +54,7 @@ export async function createPo(businessPage, data) {
             } else {
                 return {
                     success: false,
-                    message: 'Failed to verify PO: ' + verifyMessage
+                    message: 'PO verify refused by GSPN: ' + verifyMessage
                 };
             }
 
@@ -85,7 +85,7 @@ export async function createPo(businessPage, data) {
     if (!confirmationNo) {
         return {
             success: false,
-            message: 'Failed to create PO or confirmation number not found'
+            message: `PO not created: GSPN replied "${message.replace(/\s+/g, ' ').trim()}" without a confirmation SO #`
         };
     }
 

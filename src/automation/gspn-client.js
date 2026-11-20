@@ -20,6 +20,7 @@ import {getJobSheet} from "./tasks/get-job-sheet.js";
 import {getJobList, getCancelledJobs} from "./tasks/get-job-list.js";
 import {resetJob} from "./tasks/reset-job.js";
 import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
+import {attachDialogRecorder, collectGspnErrors, readPageErrors, withGspnMessages} from "./utils/gspn-messages.js";
 
 const CONFIG = {
     baseUrl: 'https://gspn2.samsungcsportal.com',
@@ -62,6 +63,8 @@ class GspnClient {
         this.loginContext = null;
         this.loginPage = null;
         this.isLoggingIn = false;
+        // 业务页及其弹窗里 GSPN 弹过的提示，失败时拼进报错（见 utils/gspn-messages.js）
+        this.gspnDialogs = [];
         this.currentCredentials = {
             username: this.config.credentials.username,
             password: this.config.credentials.password
@@ -225,15 +228,33 @@ class GspnClient {
         await businessPage.waitForSelector('iframe[name="leftMenus"]');
 
         this.businessPage = businessPage;
+        attachDialogRecorder(businessPage, this.gspnDialogs);
         return this.businessPage;
     }
 
     async withBusinessPage(task, label = 'task') {
         const businessPage = await this.ensureBusinessPage();
+        attachDialogRecorder(businessPage, this.gspnDialogs);
+        const startedAt = Date.now();
+        // 业务页是复用的，上一个任务的错误栏可能还挂着，先记下来免得算到这次头上
+        const staleErrors = await readPageErrors(businessPage).catch(() => []);
+        const gspnErrors = () => collectGspnErrors([businessPage], this.gspnDialogs, startedAt, staleErrors).catch(() => []);
 
         try {
-            return await task(businessPage);
+            const result = await task(businessPage);
+            // 任务自己返回失败（没抛错）时，也把 GSPN 当时的原话补上
+            if (result && typeof result === 'object' && result.success === false) {
+                const message = result.message ?? result.error ?? `${label} failed`;
+                return {...result, message: withGspnMessages(message, await gspnErrors())};
+            }
+            return result;
         } catch (error) {
+            // 先读 GSPN 的报错（截图前页面还在出错现场），放在错误信息最前面
+            const gspn = await gspnErrors();
+            if (gspn.length && error instanceof Error) {
+                error.message = withGspnMessages(error.message, gspn);
+                error.gspnMessages = gspn;
+            }
             const artifact = await this.captureFailureArtifacts(label, error);
             if (artifact) {
                 error.debugArtifact = artifact;
@@ -283,6 +304,7 @@ class GspnClient {
             fs.writeFileSync(path.join(dir, `${base}.json`), JSON.stringify({
                 label,
                 message: error?.message ?? String(error),
+                gspnMessages: error?.gspnMessages ?? [],
                 stack: error?.stack ?? null,
                 at: new Date().toISOString(),
                 url: page.url()
@@ -483,6 +505,7 @@ class GspnClient {
                     return addPartResult;
                 }
                 const po = await createPo(businessPage, data);
+                if (po?.success === false) return po;
                 await findJob(businessPage, data);
                 await updateJobStatus(businessPage, 'ST030', 'HP045');
                 return po;

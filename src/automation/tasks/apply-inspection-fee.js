@@ -9,7 +9,7 @@ export async function applyInspectionFee(businessPage, data) {
 
     const requestSuccess = await handleRequestInspectionFee(businessPage, rightFrame, data);
     if (!requestSuccess) {
-        throw new Error('Request Inspection Fee failed');
+        throw new Error('Request Inspection Fee did not complete');
     }
 
     return {

@@ -18,7 +18,7 @@ export async function billingJob(businessPage, data) {
 
     const billingSuccess = await handleBilling(businessPage, rightFrame);
     if (!billingSuccess) {
-        throw new Error('Billing failed');
+        throw new Error('Billing did not complete');
     }
 
     return {

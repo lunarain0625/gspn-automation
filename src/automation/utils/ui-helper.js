@@ -67,7 +67,7 @@ export async function clickUntil({
         }
     }
 
-    throw new Error(`❌ Clicking ${actionLabel} did not reach expected state`);
+    throw new Error(`Step "${actionLabel}" did not complete after ${maxAttempts} attempts`);
 }
 
 export async function clickUntilEditable({

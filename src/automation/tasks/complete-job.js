@@ -13,7 +13,7 @@ export async function completeJob(businessPage, data) {
     const checkResult = await rightFrame.locator('#IN_OUT_WTY').inputValue().catch(() => '');
     console.log('Warranty Check Result:', checkResult);
     if (checkResult !== data.warrantyType) {
-        throw new Error('❌ Warranty check failed');
+        throw new Error(`Warranty mismatch on the job: GSPN shows ${checkResult || '(empty)'}, case is ${data.warrantyType || '(not set)'}`);
     }
     //check service type
     const type = await rightFrame.locator('#SERVICE_TYPE').inputValue().catch(() => '');

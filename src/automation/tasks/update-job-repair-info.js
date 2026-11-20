@@ -39,7 +39,7 @@ export async function updateJobRepairInfo(businessPage, data) {
     if (data.warrantyType === 'IW') {
         const currentException = await rightFrame.locator('#WTY_EXCEPTION').inputValue().catch(() => '');
         if (currentException === 'VOID4') {
-            throw new Error('❌ Overseas model cannot be processed as IW');
+            throw new Error('Overseas model cannot be processed as IW: GSPN set warranty exception VOID4');
         }
         await rightFrame.locator('#WTY_EXCEPTION').selectOption('');
     }
@@ -75,7 +75,7 @@ export async function updateJobRepairInfo(businessPage, data) {
     console.log('Warranty Check Result:', checkResult);
 
     if (normalizeWarrantyResult(checkResult) !== data.warrantyType) {
-        throw new Error('❌ Warranty check failed');
+        throw new Error(`Warranty check mismatch: GSPN says ${checkResult || '(no result)'}, case is ${data.warrantyType || '(not set)'}`);
     }
 
     //select type
