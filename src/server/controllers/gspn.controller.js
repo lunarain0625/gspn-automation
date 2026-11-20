@@ -226,10 +226,12 @@ export async function createJobController(req, res) {
     try {
         const data = req.body;
 
-        if (!data?.solvupId) {
+        // main-app 会把平台案件号当 ascJobNo 传过来；walk-in 没有 solvupId（2026-10 起为 null），
+        // 只有没传 ascJobNo 的 Solvup 单才需要 solvupId 拼 TSOLVUP 号
+        if (!data?.ascJobNo && !(data?.source === 'SOLVUP' ? data?.solvupId : data?.productSerialNumber)) {
             return res.status(400).json({
                 success: false,
-                message: 'solvupId is required'
+                message: 'ascJobNo is required (or solvupId for Solvup cases / productSerialNumber for walk-ins)'
             });
         }
 
