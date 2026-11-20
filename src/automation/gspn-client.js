@@ -261,6 +261,11 @@ class GspnClient {
             const stamp = new Date().toISOString().replace(/[:.]/g, '-');
             const base = `${stamp}_${label}`.replace(/[^A-Za-z0-9_-]/g, '_');
 
+            // 表单在 iframe 里各自滚动，fullPage 只管顶层；GSPN 的报错在 iframe 顶部，
+            // 不先滚回去的话截图里看不到
+            for (const frame of page.frames()) {
+                await frame.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+            }
             await page.screenshot({
                 path: path.join(dir, `${base}.png`),
                 fullPage: true

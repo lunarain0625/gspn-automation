@@ -410,7 +410,11 @@ export async function createJob(businessPage, data, repeat = false) {
         ?.match(/Order\s+was\s+created\s+by\s+No\.(\d+)/i)?.[1];
     console.log('Extracted service number:', serviceNo);
     if (!serviceNo) {
-        throw new Error('Service number not found in confirmation message');
+        // GSPN 把拒绝原因写在页面顶部的 #errBody（例如同一台机已有未结单），原样带回去
+        const gspnError = errorText?.replace(/\s+/g, ' ').trim();
+        throw new Error(gspnError
+            ? `GSPN refused to create the job: ${gspnError}`
+            : 'Service number not found in confirmation message');
     }
     return {
         success: true,
