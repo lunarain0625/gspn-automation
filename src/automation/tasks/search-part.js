@@ -33,11 +33,31 @@ export async function searchPart(context, config, keyword) {
 
         console.log('💰 Price:', price);
 
+        // 配件描述（例 "SVC ASSY SMT-OCTA(E/ZS/PF)SM-G977B,SVC;"），括号里有颜色码，用来核对 keyword。
+        // 页面结构没有固定 id，按表头文字找旁边的格子；找不到就从全文里捞 "SVC …;" 这一段
+        const description = await page.evaluate(() => {
+            const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+            for (const id of ['partDesc', 'partDescription', 'PART_DESC', 'description']) {
+                const el = document.getElementById(id);
+                const v = el && clean('value' in el ? el.value : el.textContent);
+                if (v) return v;
+            }
+            for (const cell of document.querySelectorAll('th, td')) {
+                if (/^(part\s*)?desc(ription)?\.?$/i.test(clean(cell.textContent)) && cell.nextElementSibling) {
+                    const v = clean(cell.nextElementSibling.textContent);
+                    if (v) return v;
+                }
+            }
+            const m = clean(document.body.innerText).match(/SVC [^;]{3,120};/);
+            return m ? m[0] : null;
+        }).catch(() => null);
+
         return {
             success: true,
             partNo: keyword,
             rawPrice,
-            price
+            price,
+            description
         };
     } finally {
         await page.close();
