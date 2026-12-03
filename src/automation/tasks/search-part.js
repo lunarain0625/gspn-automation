@@ -7,9 +7,15 @@ export async function searchPart(context, config, keyword) {
     try {
         await page.goto(config.partsSearchUrl + `?dataMode=D&partNo=${keyword}`);
 
-        // 等价格元素出现
+        // 等价格元素出现。配件号不存在时这个元素永远不出现：15 秒就放弃，并带上页面上的提示
         const priceLocator = page.locator('#unitPrice');
-        await priceLocator.waitFor({state: 'visible'});
+        try {
+            await priceLocator.waitFor({state: 'visible', timeout: 15000});
+        } catch {
+            const pageText = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+            const hint = pageText.match(/(no data[^.]*|not found[^.]*|invalid[^.]*|does not exist[^.]*)/i)?.[1];
+            throw new Error(`GSPN shows no unit price for part ${keyword}${hint ? `: ${hint}` : ''}`);
+        }
 
         // 获取价格文本，例如 "230.70 [AUD]"
         const rawPrice = (await priceLocator.textContent())?.trim() || '';
@@ -18,7 +24,7 @@ export async function searchPart(context, config, keyword) {
         const price = parseFloat(rawPrice.replace(/[^0-9.]/g, ''));
 
         if (Number.isNaN(price)) {
-            throw new Error(`Failed to parse price for part ${keyword}: ${rawPrice}`);
+            throw new Error(`GSPN unit price for part ${keyword} is not a number: "${rawPrice}"`);
         }
 
         console.log('💰 Price:', price);
