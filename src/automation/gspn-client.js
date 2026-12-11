@@ -21,6 +21,7 @@ import {getJobList, getCancelledJobs} from "./tasks/get-job-list.js";
 import {resetJob} from "./tasks/reset-job.js";
 import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
 import {getDefaultCredentials} from './utils/credentials.js';
+import {describeActivity, finishActivity, runWithActivity, startActivity, step} from './utils/progress.js';
 import {attachDialogRecorder, collectGspnErrors, readPageErrors, withGspnMessages} from "./utils/gspn-messages.js";
 
 const CONFIG = {
@@ -73,6 +74,13 @@ class GspnClient {
         // 当前会话是不是个人账号登的：个人账号不去面板取默认账号
         this.usingPersonal = false;
         this.loginIsPersonal = false;
+        // 当前任务在做什么 / 上一个任务各步耗时（状态接口给 portal 队列页面看）
+        this.activity = null;
+        this.lastActivity = null;
+    }
+
+    activityState() {
+        return {current: describeActivity(this.activity), last: describeActivity(this.lastActivity)};
     }
 
     async initBrowser() {
@@ -237,6 +245,21 @@ class GspnClient {
     }
 
     async withBusinessPage(task, label = 'task') {
+        const activity = startActivity(label);
+        this.activity = activity;
+        let ok = false;
+        try {
+            const result = await runWithActivity(activity, () => this.runOnBusinessPage(task, label));
+            ok = !(result && typeof result === 'object' && result.success === false);
+            return result;
+        } finally {
+            this.lastActivity = finishActivity(activity, ok);
+            if (this.activity === activity) this.activity = null;
+        }
+    }
+
+    async runOnBusinessPage(task, label) {
+        step('Opening GSPN business page');
         const businessPage = await this.ensureBusinessPage();
         attachDialogRecorder(businessPage, this.gspnDialogs);
         const startedAt = Date.now();
@@ -258,6 +281,11 @@ class GspnClient {
             if (gspn.length && error instanceof Error) {
                 error.message = withGspnMessages(error.message, gspn);
                 error.gspnMessages = gspn;
+            }
+            // 带上失败时在做哪一步，portal 上一眼能看出卡在哪
+            const failedStep = this.activity?.step;
+            if (failedStep && error instanceof Error && !error.message.includes(`[step: `)) {
+                error.message = `${error.message} [step: ${failedStep}]`;
             }
             const artifact = await this.captureFailureArtifacts(label, error);
             if (artifact) {
@@ -467,19 +495,24 @@ class GspnClient {
             return await this.withBusinessPage(async (businessPage) => {
 
                 // 1️⃣ 先找到 job
+                step('Opening the job');
                 await findJob(businessPage, data);
                 // 2️⃣ 根据 action 分发
                 switch (action) {
                     case 'repair_info':
+                        step('Resetting the job');
                         await resetJob(businessPage, data);
+                        step('Filling repair info');
                         const result = await updateJobRepairInfo(businessPage, data);
                         if (data.attachments && data.attachments.length > 0) {
+                            step('Uploading attachments');
                             await findJob(businessPage, data);
                             await uploadJobAttachments(businessPage, data);
                         }
 
                         //报价被拒,申请inspection fee
                         if (data.quoteRejected) {
+                            step('Applying inspection fee');
                             await findJob(businessPage, data);
                             await applyInspectionFee(businessPage, data);
                         }
@@ -500,7 +533,9 @@ class GspnClient {
 
         try {
             return await this.withBusinessPage(async (businessPage) => {
+                step('Opening the job');
                 await findJob(businessPage, data);
+                step('Adding parts');
                 const addPartResult = await addParts(businessPage, data);
                 if (!data.partsPoPrefix) {
                     return addPartResult;
@@ -508,8 +543,10 @@ class GspnClient {
                 if (addPartResult.message === 'No parts to add') {
                     return addPartResult;
                 }
+                step('Creating parts PO');
                 const po = await createPo(businessPage, data);
                 if (po?.success === false) return po;
+                step('Setting status to parts ordered');
                 await findJob(businessPage, data);
                 await updateJobStatus(businessPage, 'ST030', 'HP045');
                 return po;
@@ -528,8 +565,11 @@ class GspnClient {
         try {
             return await this.withBusinessPage(async (businessPage) => {
 
+                step('Opening the job');
                 await findJob(businessPage, data);
+                step('Saving repair completed');
                 await completeJob(businessPage, data);
+                step('Billing');
                 await findJob(businessPage, data);
                 return await billingJob(businessPage, data);
             }, 'completeJob');
@@ -547,7 +587,9 @@ class GspnClient {
             return await this.withBusinessPage(async (businessPage) => {
 
                 // 1️⃣ 先找到 job
+                step('Opening the job');
                 await findJob(businessPage, data);
+                step('Saving goods delivered');
                 return await deliverGood(businessPage, data);
             }, 'deliverGood');
 

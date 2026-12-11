@@ -1,4 +1,5 @@
 import {clickUntil, handleConfirmNotice, waitForLoadingOverlay} from "../utils/ui-helper.js";
+import {step} from "../utils/progress.js";
 import {formatGspnDate, isPhoneLockCase, normalizeWarrantyResult} from "../utils/gspn-helper.js";
 import {handleBilling, handleBillingCancel} from "./billing-job.js";
 import {updateJobStatus} from "./update-job-status.js";
@@ -56,6 +57,7 @@ export async function updateJobRepairInfo(businessPage, data) {
     // });
 
 
+    step('Warranty check');
     for (let attempt = 1; attempt <= 5; attempt++) {
         try {
             console.log(`Attempting click for warranty check ${attempt}/5`);
@@ -78,6 +80,7 @@ export async function updateJobRepairInfo(businessPage, data) {
         throw new Error(`Warranty check mismatch: GSPN says ${checkResult || '(no result)'}, case is ${data.warrantyType || '(not set)'}`);
     }
 
+    step('Filling repair info');
     //select type
     // IS = Inspection。SRC516-LOCK 要走 unlock，不能转成检测单，
     // 所以这里排除掉，让它落到下面原本的 PS / CI 分支。
@@ -159,18 +162,22 @@ export async function updateJobRepairInfo(businessPage, data) {
         }
     });
 
+    step('Saving repair info');
     await clickUntil({
         trigger: rightFrame.locator('#divButtons').getByRole('button', {name: 'Save'}),
         page: businessPage,
         actionLabel: 'Update Job Save',
         readyTimeoutMs: 10000,
         isReady: async () => {
-            // 先处理 Confirm Notice
-            await handleConfirmNotice(businessPage);
+            // 先处理 Confirm Notice（只看一眼，轮询会反复来）
+            await handleConfirmNotice(businessPage, 0);
 
-            // 再检查成功或失败弹窗
+            // 再检查成功或失败弹窗：还没来就算没好，过 250ms 再看
             try {
-                const dialog = await Promise.race([successDialogPromise, failureDialogPromise, lockedDialogPromise]);
+                const dialog = await Promise.race([
+                    successDialogPromise, failureDialogPromise, lockedDialogPromise,
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('no dialog yet')), 250)),
+                ]);
                 const msg = dialog.message();
                 if (
                     msg.includes('[GD] No IQC result found. Please run IQC.') ||

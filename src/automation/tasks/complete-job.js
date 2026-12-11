@@ -55,8 +55,9 @@ export async function completeJob(businessPage, data) {
         actionLabel: '[Save Repair Completed]',
         readyTimeoutMs: 30000,
         isReady: async () => {
-            await handleWarrantyNotice(businessPage);
-            await handleConfirmNotice(businessPage);
+            // 轮询里只看一眼：以前每次检查都要等保修提示最多 30 秒 + 确认提示 3 秒
+            await handleWarrantyNotice(businessPage, 0);
+            await handleConfirmNotice(businessPage, 0);
             return successDialogSeen;
         }
     });

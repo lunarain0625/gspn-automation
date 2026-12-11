@@ -359,11 +359,13 @@ export async function gspnStateController(req, res) {
                 isLoggedIn: gspnClient.isLoggedIn,
                 isBusy: gspnClient.isBusy,
                 username: gspnClient.currentCredentials.username,
+                activity: gspnClient.activityState(),
             },
             queryClient: {
                 isLoggedIn: gspnQueryClient.isLoggedIn,
                 isBusy: gspnQueryClient.isBusy,
                 username: gspnQueryClient.currentCredentials.username,
+                activity: gspnQueryClient.activityState(),
             },
             success: true,
         });

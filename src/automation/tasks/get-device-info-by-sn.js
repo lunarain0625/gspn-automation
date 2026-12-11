@@ -1,4 +1,4 @@
-import {clickUntil, waitForLoadingOverlay} from "../utils/ui-helper.js";
+import {warrantyCheckWatchingRepeat} from "../utils/ui-helper.js";
 import {formatGspnDate} from "../utils/gspn-helper.js";
 
 export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkWarranty) {
@@ -43,10 +43,17 @@ export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkW
 
         await imeiInput.fill(serialNumber || '');
         await imeiInput.press('Enter');
-        await rightFrame.locator('#progressloading').waitFor({state: 'hidden'}).catch(() => {
-        });
+        // 等 IMEI 查完：型号框有值。以前回车后立刻等遮罩"消失"，遮罩还没出现就直接读，可能读到空型号误报找不到
+        const modelInput = rightFrame.locator('#searchFrmModel #MODEL');
+        const loading = rightFrame.locator('#progressloading');
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline) {
+            const value = await modelInput.inputValue().catch(() => '');
+            if (value && !(await loading.isVisible().catch(() => false))) break;
+            await newBusinessPage.waitForTimeout(150);
+        }
 
-        const deviceModel = await rightFrame.locator('#searchFrmModel #MODEL').inputValue();
+        const deviceModel = await modelInput.inputValue();
         const productName = await rightFrame.locator('#model_desc').inputValue();
 
         // If device model is not found, return an error message
@@ -72,25 +79,16 @@ export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkW
         }
 
         const warrantyCheckButton = rightFrame.locator('#div_table_main').getByRole('link', {name: 'Warranty Check'});
-        let popupPage = null;
         let repeatSO = null;
-        const handler = page => {
-            popupPage = page;
-        };
-        newBusinessPage.context().on('page', handler);
-        await warrantyCheckButton.click();
-        await clickUntil({
-            trigger: warrantyCheckButton,
+        const popupPage = await warrantyCheckWatchingRepeat({
             page: newBusinessPage,
-            actionLabel: 'Warranty Check',
+            trigger: warrantyCheckButton,
             settleTimeoutMs: 1000,
             readyTimeoutMs: 5000,
             isReady: async () => {
                 return await rightFrame.locator('#WTY_in_out').inputValue().catch(() => '');
             }
         });
-        await newBusinessPage.waitForTimeout(3000);
-        newBusinessPage.context().off('page', handler);
         if (popupPage) {
             repeatSO = (await popupPage
                 .locator('#searchContentTableBody tr')

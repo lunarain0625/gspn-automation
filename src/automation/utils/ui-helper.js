@@ -1,3 +1,6 @@
+// clickUntil 点击后检查"好了没"的间隔
+const READY_POLL_MS = 250;
+
 export async function clickUntil({
                                      trigger,
                                      page,
@@ -50,6 +53,8 @@ export async function clickUntil({
 
             throw error;
         }
+        // 点完以后短间隔轮询"好了没"，好了立刻走；readyTimeoutMs 内都没好才重点。
+        // 以前是每 settleTimeoutMs（默认 3 秒）查一次，事情早就好了也要干等。
         const startedAt = Date.now();
         while (Date.now() - startedAt < readyTimeoutMs) {
             await loadingOverlay.waitFor({
@@ -59,12 +64,13 @@ export async function clickUntil({
             });
             const ready = await isReady().catch(() => false);
             if (ready) {
-                console.log(`✅ ${actionLabel} click effective`);
+                console.log(`✅ ${actionLabel} click effective (${Date.now() - startedAt}ms)`);
                 return;
             }
-            await page.waitForTimeout(settleTimeoutMs);
-            console.log(`settle timeout passed, re-checking ready state...`)
+            if (page.isClosed?.()) break;
+            await page.waitForTimeout(READY_POLL_MS).catch(() => {});
         }
+        console.log(`⏱️ ${actionLabel} not ready after ${readyTimeoutMs}ms, clicking again`);
     }
 
     throw new Error(`Step "${actionLabel}" did not complete after ${maxAttempts} attempts`);
@@ -209,7 +215,12 @@ export async function selectVisibleOptionById(page, id, value, elementLabel = id
     return element;
 }
 
-export async function handleConfirmNotice(page) {
+/**
+ * GSPN 的 Confirm Notice 弹层（同一台机有未结单之类的提示），出现就点 Save。
+ * waitMs：等它出现多久。在 clickUntil 的 isReady 里轮询调用时传 0 —— 只看一眼，
+ * 不然每次检查都要白等。
+ */
+export async function handleConfirmNotice(page, waitMs = 3000) {
 
     const rightFrame = page
         .locator('iframe[name="rightContents"]')
@@ -217,8 +228,10 @@ export async function handleConfirmNotice(page) {
 
     const confirmNotice = rightFrame.locator("#divConfirmNotice");
 
-    await confirmNotice.waitFor({state: 'visible', timeout: 3000}).catch(() => {
-    });
+    if (waitMs > 0) {
+        await confirmNotice.waitFor({state: 'visible', timeout: waitMs}).catch(() => {
+        });
+    }
 
     if (!(await confirmNotice.isVisible().catch(() => false))) {
         return false;
@@ -239,7 +252,8 @@ export async function handleConfirmNotice(page) {
     return true;
 }
 
-export async function handleWarrantyNotice(page) {
+/** 保修提示弹层（Repair Completed 时出现），出现就点 Repair Completed。waitMs 同上。 */
+export async function handleWarrantyNotice(page, waitMs = 30000) {
 
     const rightFrame = page
         .locator('iframe[name="rightContents"]')
@@ -247,8 +261,10 @@ export async function handleWarrantyNotice(page) {
 
     const confirmNotice = rightFrame.locator("#divWtyNoticeInfo");
 
-    await confirmNotice.waitFor({state: 'visible', timeout: 30000}).catch(() => {
-    });
+    if (waitMs > 0) {
+        await confirmNotice.waitFor({state: 'visible', timeout: waitMs}).catch(() => {
+        });
+    }
 
     if (!(await confirmNotice.isVisible().catch(() => false))) {
         return false;
@@ -277,4 +293,44 @@ export async function waitForLoadingOverlay(page) {
     });
     await loadingOverlay.waitFor({state: 'hidden', timeout: 15000}).catch(() => {
     });
+}
+
+// 保修检查期间出现这些提示不代表有维修记录（redo），不用去等维修记录窗口
+const HARMLESS_WTY_DIALOGS = /Please Input the Purchase Date|Please check Date|first activation date/i;
+
+/**
+ * 点 Warranty Check 直到出结果，并盯住"一个月内有维修记录"的窗口。
+ *
+ * GSPN 源码（setWtyCheck → serial_search）：写入保修结果的同一段脚本里，redo 时先弹提示框，
+ * 提示框关掉后再 window.open 维修记录窗口。所以检查期间出现过"不认识"的弹窗才去等窗口（最多 5 秒），
+ * 没有就直接返回 —— 以前是每次都固定等 3 秒。提示框文案是多语言资源 MSG_00101，不按文案判断。
+ *
+ * 返回维修记录窗口（没有就是 null），调用方负责读完关掉。
+ */
+export async function warrantyCheckWatchingRepeat({page, trigger, isReady, actionLabel = 'Warranty Check', readyTimeoutMs = 8000, settleTimeoutMs}) {
+    let suspiciousDialog = null;
+    const dialogWatcher = dialog => {
+        const message = dialog.message();
+        if (!HARMLESS_WTY_DIALOGS.test(message)) suspiciousDialog = message;
+    };
+    let popupPage = null;
+    const pageWatcher = p => {
+        popupPage = p;
+    };
+    page.on('dialog', dialogWatcher);
+    page.context().on('page', pageWatcher);
+    try {
+        // clickUntil 自己会点；以前调用方还先单独点一次，GSPN 要查两遍保修
+        await clickUntil({trigger, page, actionLabel, readyTimeoutMs, settleTimeoutMs, isReady});
+        if (suspiciousDialog && !popupPage) {
+            console.log(`⚠️ dialog during warranty check: ${suspiciousDialog} — waiting for repair history window`);
+            const deadline = Date.now() + 5000;
+            while (!popupPage && Date.now() < deadline) await page.waitForTimeout(100);
+        }
+    } finally {
+        page.off('dialog', dialogWatcher);
+        page.context().off('page', pageWatcher);
+    }
+    if (popupPage) await popupPage.waitForLoadState('domcontentloaded').catch(() => {});
+    return popupPage;
 }

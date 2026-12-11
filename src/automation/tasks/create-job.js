@@ -1,10 +1,12 @@
 import {
     clickUntil,
     clickUntilVisible,
+    warrantyCheckWatchingRepeat,
     fillVisibleInputById,
     findFirstVisible,
     selectVisibleOptionById
 } from "../utils/ui-helper.js";
+import {step} from "../utils/progress.js";
 import {formatGspnDate, isPhoneLockCase, normalizePhone, normalizeState, normalizeWarrantyResult} from "../utils/gspn-helper.js";
 
 function getLeftMenuScrollFrame(businessPage) {
@@ -19,7 +21,7 @@ function getRightContentsFrame(businessPage) {
     return businessPage.locator('iframe[name="rightContents"]').contentFrame();
 }
 
-async function openCreateServiceOrderPage(businessPage) {
+export async function openCreateServiceOrderPage(businessPage) {
     const leftMenuScrollFrame = getLeftMenuScrollFrame(businessPage);
 
     const display = await leftMenuScrollFrame
@@ -38,7 +40,7 @@ async function openCreateServiceOrderPage(businessPage) {
     }).click();
 }
 
-async function fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobNo, repeat) {
+export async function fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobNo, repeat) {
     //切换到all products
 
 
@@ -57,9 +59,11 @@ async function fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobN
         .locator('#moretailid1')
         .locator('input[name="ASC_JOB_NO"]').fill(ascJobNo);
     //fill a model to activate imei checker
+    // 先填一个占位型号激活 IMEI 校验；IMEI 查到后 GSPN 会把型号框换成这台机的真实型号（带颜色/渠道后缀）
+    const PLACEHOLDER_MODEL = 'SM-S948B';
     const modelInput = rightContentsFrame.locator('#moretailid3')
         .locator('#MODEL');
-    await modelInput.fill('SM-S948B');
+    await modelInput.fill(PLACEHOLDER_MODEL);
     await modelInput.press('Enter');
     //fill imei input
     const serialInput = rightContentsFrame
@@ -68,29 +72,40 @@ async function fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobN
     const imeiInput = rightContentsFrame
         .locator('#moretailid3')
         .locator('input[name="IMEI"]');
+    // IMEI 无效时 GSPN 弹 "Invaild IMEI No."，先挂监听再回车，免得漏掉
+    const invalidImeiDialog = businessPage.waitForEvent('dialog', {
+        timeout: 15000,
+        predicate: d => d.message().includes('Invaild IMEI No.'),
+    }).catch(() => null);
     await serialInput.fill(data.productSerialNumber || '');
     await serialInput.press('Enter');
     await imeiInput.fill(data.productSerialNumber || '');
     await imeiInput.press('Enter');
-    const dialog = await businessPage.waitForEvent('dialog', {timeout: 3000}).catch(() => {
-    });
-    if (dialog) {
-        const dialogMessage = await dialog.message();
-        if (dialogMessage.includes('Invaild IMEI No.')) {
-            throw new Error(`GSPN: ${dialogMessage.replace(/\s+/g, ' ').trim()} (serial / IMEI: ${data.productSerialNumber})`);
+
+    // 等 IMEI 查完：型号框变成真实型号，或者弹出 IMEI 无效。
+    // 以前是等弹窗 3 秒 + 等加载遮罩"出现"——遮罩在回车后 0.2 秒内就闪过了，
+    // 于是每单都耗满 30 秒默认超时（2026-12-11 本地实测）。
+    const loading = rightContentsFrame.locator('#progressloading');
+    const modelResolved = (async () => {
+        const deadline = Date.now() + 15000;
+        while (Date.now() < deadline) {
+            const value = await modelInput.inputValue().catch(() => '');
+            const busy = await loading.isVisible().catch(() => false);
+            if (value && value !== PLACEHOLDER_MODEL && !busy) return 'model';
+            await businessPage.waitForTimeout(150);
         }
+        return 'timeout';
+    })();
+    const outcome = await Promise.race([modelResolved, invalidImeiDialog.then(d => d ?? modelResolved)]);
+    if (outcome && typeof outcome === 'object') {
+        const dialogMessage = outcome.message();
+        throw new Error(`GSPN: ${dialogMessage.replace(/\s+/g, ' ').trim()} (serial / IMEI: ${data.productSerialNumber})`);
+    }
+    if (outcome === 'timeout') {
+        console.warn(`⚠️ IMEI lookup: model still ${await modelInput.inputValue().catch(() => '?')} after 15s, continuing`);
     }
 
-    await rightContentsFrame.locator('#progressloading').waitFor({
-        state: 'visible'
-    }).catch(() => {
-
-    });
-    await rightContentsFrame.locator('#progressloading').waitFor({
-        state: 'hidden'
-    });
-    await businessPage.waitForTimeout(2000);
-
+    step('Filling job details');
     //select service type
     await rightContentsFrame
         .locator('#moretailid3').locator('select[name="SERVICE_TYPE"]')
@@ -100,12 +115,10 @@ async function fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobN
     if (data.source === 'SOLVUP') {
         await rightContentsFrame.locator('#CC_CODE').selectOption('8282068226');
     }
-    await businessPage.waitForTimeout(1000);
     //select symptom category
+    // 选上一级后下一级的选项是异步加载的（实测 0.1–0.3 秒）；selectOption 会等到选项出现，不用固定等待
     await rightContentsFrame.locator('select[name="SYMPTOM_CAT1"]').selectOption('L2');
-    await businessPage.waitForTimeout(1000);
     await rightContentsFrame.locator('select[name="SYMPTOM_CAT2"]').selectOption('02');
-    await businessPage.waitForTimeout(1000);
     await rightContentsFrame.locator('select[name="SYMPTOM_CAT3"]').selectOption('02');
     //fill customer info
     await rightContentsFrame
@@ -123,7 +136,7 @@ async function fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobN
     await rightContentsFrame.locator('#UnitReceivedField > table > tbody > tr > td:nth-child(2) > div > img').click();
 }
 
-async function openCustomerPopup(businessPage, rightContentsFrame) {
+export async function openCustomerPopup(businessPage, rightContentsFrame) {
     const page2Promise = businessPage.waitForEvent('popup');
     await rightContentsFrame.getByRole('cell', {
         name: 'Search',
@@ -149,15 +162,13 @@ async function activateCustomerForm(page2) {
     });
 }
 
-async function fillCustomerPopup(page2, data) {
+export async function fillCustomerPopup(page2, data) {
+    // 这几个框都没有异步联动（2026-12-11 实测：电话只有 onlyNumeric、邮编要回车才查地址），
+    // 表单出现后直接填，不用每个框之间等 1 秒
     await activateCustomerForm(page2);
-    await page2.waitForTimeout(1000);
     await fillVisibleInputById(page2, 'MOBILE_PHONE', normalizePhone(data.customerPhone), 'MOBILE_PHONE input');
-    await page2.waitForTimeout(1000);
     await page2.locator('#divcustomercreate').locator('#EMAIL').fill(data.customerEmail || '');
-    await page2.waitForTimeout(1000);
     await page2.locator('#divcustomercreate').locator('#STREET1').fill(data.customerAddress || '');
-    await page2.waitForTimeout(1000);
     await page2.locator('#divcustomercreate').locator('#DISTRICT').fill(data.customerSuburb || '');
 
     if (!data.customerState && !data.customerPostCode) {
@@ -230,7 +241,7 @@ async function saveCustomerPopup(page2) {
     });
 }
 
-async function runWarrantyCheck(businessPage, rightContentsFrame, data) {
+export async function runWarrantyCheck(businessPage, rightContentsFrame, data) {
     let overseasModel = false;
     const warrantyResultInput = rightContentsFrame.locator('#WTY_in_out');
     console.log(`purchaseDate: ${data.purchaseDate}, warrantyType: ${data.warrantyType}`);
@@ -264,24 +275,15 @@ async function runWarrantyCheck(businessPage, rightContentsFrame, data) {
     //click warranty check link and wait for result to be IW or OW
     const warrantyCheckButton = rightContentsFrame.locator('#moretailid3').getByRole('link', {name: 'Warranty Check'});
 
-    let popupPage = null;
-    const handler = page => {
-        popupPage = page;
-    };
-    businessPage.context().on('page', handler);
-    await warrantyCheckButton.click();
-    await clickUntil({
-        trigger: warrantyCheckButton,
+    const popupPage = await warrantyCheckWatchingRepeat({
         page: businessPage,
-        actionLabel: 'Warranty Check',
+        trigger: warrantyCheckButton,
         readyTimeoutMs: 8000,
         isReady: async () => {
             const result = await readWarrantyResult();
             return result === 'IW' || result === 'OW';
         }
     });
-    await businessPage.waitForTimeout(3000);
-    businessPage.context().off('page', handler);
     if (popupPage) {
         const repeatSO = (await popupPage
             .locator('#searchContentTableBody tr')
@@ -319,11 +321,25 @@ export async function createJob(businessPage, data, repeat = false) {
 
     const rightContentsFrame = getRightContentsFrame(businessPage);
 
-    businessPage.once('dialog', dialog => {
+    // 建单页一打开、切到 All products 都会弹 "GD IQC is mandatory..." 之类的 alert。
+    // alert 只有一个"确定"，没有可选的，立刻关掉；不然要等记录器 1 秒后才关，期间页面脚本是卡住的。
+    // confirm 不在这里处理（要看内容决定），照旧由记录器兜底。
+    const closeAlerts = dialog => {
+        if (dialog.type() !== 'alert') return;
         console.log(`Dialog message: ${dialog.message()}`);
         dialog.dismiss().catch(() => {
         });
-    });
+    };
+    businessPage.on('dialog', closeAlerts);
+    try {
+        return await createJobOnPage(businessPage, rightContentsFrame, data, repeat);
+    } finally {
+        businessPage.off('dialog', closeAlerts);
+    }
+}
+
+async function createJobOnPage(businessPage, rightContentsFrame, data, repeat) {
+    step('Opening Create Service Order');
     await openCreateServiceOrderPage(businessPage);
 
     const solvupPrefix = 'TSOLVUP';
@@ -341,16 +357,21 @@ export async function createJob(businessPage, data, repeat = false) {
                 : `${walkInPrefix}${String(data.productSerialNumber || '').slice(-8)}`
     );
 
+    step('Looking up the IMEI');
     await fillBaseOrderInfo(businessPage, rightContentsFrame, data, ascJobNo, repeat);
+    step('Warranty check');
     const {checkResult, overseasModel} = await runWarrantyCheck(businessPage, rightContentsFrame, data);
     console.log('Warranty Check Result:', checkResult);
     if (checkResult !== data.warrantyType) {
         throw new Error(`Warranty check mismatch: GSPN says ${checkResult || '(no result)'}, case is ${data.warrantyType || '(not set)'}`);
     }
 
+    step('Filling customer details');
     const page2 = await openCustomerPopup(businessPage, rightContentsFrame);
     await fillCustomerPopup(page2, data);
+    step('Saving customer');
     await saveCustomerPopup(page2);
+    step('Saving the job');
 
     //Finally, save the service order and extract the service number from the confirmation message
     const saveLink = rightContentsFrame.getByRole('row', {
