@@ -20,6 +20,7 @@ import {getJobSheet} from "./tasks/get-job-sheet.js";
 import {getJobList, getCancelledJobs} from "./tasks/get-job-list.js";
 import {resetJob} from "./tasks/reset-job.js";
 import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
+import {getDefaultCredentials} from './utils/credentials.js';
 import {attachDialogRecorder, collectGspnErrors, readPageErrors, withGspnMessages} from "./utils/gspn-messages.js";
 
 const CONFIG = {
@@ -69,6 +70,9 @@ class GspnClient {
             username: this.config.credentials.username,
             password: this.config.credentials.password
         };
+        // 当前会话是不是个人账号登的：个人账号不去面板取默认账号
+        this.usingPersonal = false;
+        this.loginIsPersonal = false;
     }
 
     async initBrowser() {
@@ -578,10 +582,16 @@ class GspnClient {
         let loginPassword;
 
         if (arguments.length === 0) {
-            // 自动续登录，使用当前账号
+            // 自动续登录，使用当前账号；默认账号每次都去面板取最新的（GSPN 经常要求改密码）
+            if (!this.usingPersonal) {
+                const {username: u, password: p} = await getDefaultCredentials();
+                this.currentCredentials = {username: u, password: p};
+            }
+            this.loginIsPersonal = this.usingPersonal;
             loginUsername = this.currentCredentials.username;
             loginPassword = this.currentCredentials.password;
         } else {
+            this.loginIsPersonal = true;
             // 指定账号登录。凭据要等登录成功才落到 currentCredentials，
             // 否则一次失败的个人账号登录会把它污染，后续自动续登录会一直拿错密码去试。
             loginUsername = username;
@@ -701,6 +711,7 @@ class GspnClient {
             username: loginUsername,
             password: loginPassword
         };
+        this.usingPersonal = this.loginIsPersonal;
         this.isLoggedIn = true;
         console.log('✅ Login success');
         return {
@@ -883,11 +894,8 @@ class GspnClient {
         // 注意：这里**不能**先 logout()。登录跑在独立 context 里，
         // 成功了才由 promoteLoginContext() 替换旧会话 —— 密码试错不会把人踢下线。
         if (!usePersonalAccount) {
-            // 默认账号
-            this.currentCredentials = {
-                username: this.config.credentials.username,
-                password: this.config.credentials.password,
-            };
+            // 默认账号：performLogin() 会去面板取（取不到用 env）
+            this.usingPersonal = false;
         }
 
         this.isLoggingIn = true;
