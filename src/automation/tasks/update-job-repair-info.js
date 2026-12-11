@@ -1,4 +1,4 @@
-import {clickUntil, handleConfirmNotice, waitForLoadingOverlay} from "../utils/ui-helper.js";
+import {clickUntil, clickWarrantyCheckAndWait, handleConfirmNotice, selectStatusAndReason} from "../utils/ui-helper.js";
 import {step} from "../utils/progress.js";
 import {formatGspnDate, isPhoneLockCase, normalizeWarrantyResult} from "../utils/gspn-helper.js";
 import {handleBilling, handleBillingCancel} from "./billing-job.js";
@@ -61,19 +61,15 @@ export async function updateJobRepairInfo(businessPage, data) {
     await runRepairWarrantyCheck();
 
     async function runRepairWarrantyCheck() {
-    for (let attempt = 1; attempt <= 5; attempt++) {
-        try {
-            console.log(`Attempting click for warranty check ${attempt}/5`);
-            await warrantyCheckButton.click();
-            await waitForLoadingOverlay(businessPage);
-
-            if (await rightFrame.locator('#IN_OUT_WTY').inputValue().catch(() => '')) {
-                break;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                await clickWarrantyCheckAndWait({page: businessPage, rightFrame, button: warrantyCheckButton});
+                return;
+            } catch (error) {
+                console.log(`warranty check did not answer, retry ${attempt}/3: ${error.message.split('\n')[0]}`);
             }
-        } catch (error) {
-            console.log(`warranty check failed, retry ${attempt}/5`);
         }
-    }
+        throw new Error('Warranty check: GSPN did not answer after 3 tries');
     }
 
 
@@ -102,10 +98,7 @@ export async function updateJobRepairInfo(businessPage, data) {
     // await rightFrame.locator('#sENGINEER').selectOption('8286036813');
 
     //change status to ST030
-    await rightFrame.locator('#STATUS').selectOption('ST025');
-    await rightFrame.locator('#STATUS').selectOption('ST030');
-    await businessPage.waitForTimeout(1000);
-    await rightFrame.locator('select[name="REASON"]').selectOption('HP005');
+    await selectStatusAndReason(rightFrame, ['ST025', 'ST030'], 'HP005');
 
     // await rightFrame.locator('#STATUS').selectOption('ST025');
     // await rightFrame.locator('select[name="REASON"]').selectOption('HE005');

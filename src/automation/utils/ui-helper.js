@@ -334,3 +334,62 @@ export async function warrantyCheckWatchingRepeat({page, trigger, isReady, actio
     if (popupPage) await popupPage.waitForLoadState('domcontentloaded').catch(() => {});
     return popupPage;
 }
+
+/**
+ * 改工单状态并选原因。选状态后 GSPN 用 Ajax 重新加载原因列表；连续切两次状态时
+ * 两份结果可能先后到达、旧的晚到会把新的盖掉（2026-12-11 实测：ST025 时先出 HP 列表、0.8 秒后才换成 HE 列表）。
+ * 以前固定等 1 秒；现在等列表里出现目标原因、且 300ms 内不再变化再选，选完再确认没被冲掉。
+ */
+export async function selectStatusAndReason(rightFrame, statuses, reason, {timeoutMs = 8000, stableMs = 300} = {}) {
+    for (const status of statuses) {
+        await rightFrame.locator('#STATUS').selectOption(status);
+    }
+    const reasonSelect = rightFrame.locator('select[name="REASON"]');
+    const signature = () => reasonSelect.evaluate(el => [...el.options].map(o => o.value).join(',')).catch(() => '');
+
+    const deadline = Date.now() + timeoutMs;
+    for (let round = 1; round <= 3; round++) {
+        let last = await signature();
+        let stableSince = Date.now();
+        while (Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, 50));
+            const now = await signature();
+            if (now !== last) {
+                last = now;
+                stableSince = Date.now();
+            } else if (now.split(',').includes(reason) && Date.now() - stableSince >= stableMs) {
+                break;
+            }
+        }
+        if (!last.split(',').includes(reason)) {
+            throw new Error(`Reason ${reason} not offered for status ${statuses.at(-1)} (GSPN offers: ${last || 'nothing'})`);
+        }
+        await reasonSelect.selectOption(reason);
+        await new Promise(r => setTimeout(r, 150));
+        if (await reasonSelect.inputValue().catch(() => '') === reason) return;
+        console.log(`↩️ reason ${reason} was reset by a late reload, selecting again (${round}/3)`);
+    }
+    throw new Error(`Reason ${reason} kept being reset after choosing status ${statuses.at(-1)}`);
+}
+
+/**
+ * 工单页（修改 SO）上点 Warranty Check，等 GSPN 真的做完。
+ * 页面顺序（2026-12-11 抓包）：查型号 → 查 Knox Guard（外部服务，实测 2 秒，慢时更久）→ 购买日期提示
+ * → ServiceOrderWtyCheckCmd（真正的保修检查）→ 回调里再查 ADH → 收起遮罩。
+ * 以前点完只等最多 3 秒遮罩、再看 #IN_OUT_WTY 有没有值；可这一格建活时就有值，Knox Guard 一慢就当成做完了，
+ * 保存时 GSPN 报"保修条件变了"。现在等 ServiceOrderWtyCheckCmd 的响应。
+ */
+export async function clickWarrantyCheckAndWait({page, rightFrame, button, timeoutMs = 30000}) {
+    const started = Date.now();
+    const response = page.waitForResponse(
+        r => (r.request().postData() || '').includes('cmd=ServiceOrderWtyCheckCmd'),
+        {timeout: timeoutMs},
+    );
+    await button.click();
+    await response;
+    // 回调 setWtyCheck 还会查 ADH 信息，查完收起遮罩
+    const loading = rightFrame.locator('#progressloading');
+    await page.waitForTimeout(150);
+    await loading.waitFor({state: 'hidden', timeout: 15000}).catch(() => {});
+    console.log(`🛡️ warranty check done in GSPN (${Date.now() - started}ms)`);
+}
