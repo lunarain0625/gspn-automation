@@ -58,6 +58,9 @@ export async function updateJobRepairInfo(businessPage, data) {
 
 
     step('Warranty check');
+    await runRepairWarrantyCheck();
+
+    async function runRepairWarrantyCheck() {
     for (let attempt = 1; attempt <= 5; attempt++) {
         try {
             console.log(`Attempting click for warranty check ${attempt}/5`);
@@ -70,6 +73,7 @@ export async function updateJobRepairInfo(businessPage, data) {
         } catch (error) {
             console.log(`warranty check failed, retry ${attempt}/5`);
         }
+    }
     }
 
 
@@ -153,8 +157,15 @@ export async function updateJobRepairInfo(businessPage, data) {
 
     let failureMessage = null;
 
+    // 保存时 GSPN 有时说保修条件变了、要求重新做保修检查（2026-12-11 一批 15 台里 2 台）：
+    // #IN_OUT_WTY 建活时就有值，上面的保修检查循环第一下就当成功了，其实那次检查没被 GSPN 记上。
+    // 遇到这句就重做一次保修检查再点 Save，最多 2 次。
+    let warrantyRecheckNeeded = false;
+    let warrantyRechecks = 0;
+
     businessPage.on('dialog', async dialog => {
         console.log('📦 Dialog:', dialog.message());
+        if (/changes of warranty conditions/i.test(dialog.message())) warrantyRecheckNeeded = true;
 
         try {
             await dialog.accept();
@@ -171,6 +182,17 @@ export async function updateJobRepairInfo(businessPage, data) {
         isReady: async () => {
             // 先处理 Confirm Notice（只看一眼，轮询会反复来）
             await handleConfirmNotice(businessPage, 0);
+
+            if (warrantyRecheckNeeded && warrantyRechecks < 2) {
+                warrantyRecheckNeeded = false;
+                warrantyRechecks++;
+                console.log(`🔁 GSPN asked for a new warranty check before saving (${warrantyRechecks}/2)`);
+                step('Warranty check again');
+                await businessPage.waitForTimeout(1200); // 让弹窗先被关掉
+                await runRepairWarrantyCheck();
+                step('Saving repair info');
+                return false; // clickUntil 会再点一次 Save
+            }
 
             // 再检查成功或失败弹窗：还没来就算没好，过 250ms 再看
             try {
