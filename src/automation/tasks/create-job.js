@@ -184,6 +184,75 @@ export async function fillCustomerPopup(page2, data) {
     await fillVisibleInputById(page2, 'POST_CODE', data.customerPostCode || '', 'POST_CODE input');
 }
 
+const normName = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * 按电话在客户弹窗里搜，找到同名客户就直接选它（Confirm 只是把客户填回工单，不在 GSPN 里写东西）。
+ * 以前每单都点 New，同名同电话的客户一再新建，GSPN 保存工单时就要验证码，脚本只好给名字加随机数字重来，
+ * 留下一堆 "Tech35 Elite"（2026-12-11 查到一个电话 23 条）。
+ * 返回 {reused: true, bp} 或 {reused: false, reason}；出错由调用方退回 New。
+ */
+export async function reuseExistingCustomer(page2, data) {
+    const phone = normalizePhone(data.customerPhone);
+    const wanted = normName(`${data.customerFirstName || ''} ${data.customerLastName || ''}`);
+    if (!phone || !wanted) return {reused: false, reason: 'no phone or name'};
+
+    const loading = page2.locator('#pagingProcess, #progressloading');
+    await page2.locator('#phone').fill(phone);
+    const results = page2.locator('#searchContentTableBody a[href*="selectCustomer"]');
+    await page2.locator('a[onclick*="displaySearch(0,0)"]').first().click();
+
+    // 结果是 Ajax 填进表格的；"没有结果" 时表格里是一行提示文字
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+        const busy = await loading.first().isVisible().catch(() => false);
+        const rows = await page2.locator('#searchContentTableBody tr').count().catch(() => 0);
+        if (!busy && rows > 0) break;
+        await page2.waitForTimeout(150);
+    }
+
+    const names = await results.allInnerTexts().catch(() => []);
+    const index = names.findIndex(n => normName(n) === wanted);
+    console.log(`👤 customer search ${phone}: ${names.length} found, ${index >= 0 ? `using "${names[index]}"` : 'no exact name match'}`);
+    if (index < 0) return {reused: false, reason: `${names.length} customers with this phone, none named exactly "${wanted}"`};
+
+    const link = results.nth(index);
+    const bp = (await link.getAttribute('href').catch(() => ''))?.match(/selectCustomer\("?(\d+)/)?.[1] ?? null;
+    await link.click();
+
+    // 选中后弹窗切到客户详情，出现 Confirm
+    const confirmLinks = page2.getByRole('link', {name: 'Confirm'});
+    let confirm = null;
+    const until = Date.now() + 15000;
+    while (!confirm && Date.now() < until) {
+        confirm = await findFirstVisible(confirmLinks);
+        if (!confirm) await page2.waitForTimeout(150);
+    }
+    if (!confirm) throw new Error(`customer ${bp}: Confirm did not appear after selecting it`);
+    // Confirm 依赖页面里的 jsonObj（客户详情的 Ajax 结果）；没加载完就点会无效
+    await page2.waitForFunction(
+        (expected) => typeof jsonObj !== 'undefined' && jsonObj?.dataLists?.[0]?.CONSUMER === expected,
+        bp, {timeout: 15000, polling: 150},
+    );
+    await loading.first().waitFor({state: 'hidden', timeout: 10000}).catch(() => {});
+
+    // 客户名下有预约单时 GSPN 会 confirm 问"要继续吗"——继续（不转预约单）
+    const onDialog = dialog => {
+        if (dialog.type() === 'confirm' && /prebooking/i.test(dialog.message())) dialog.accept().catch(() => {});
+    };
+    page2.on('dialog', onDialog);
+    try {
+        // doConfirm 把客户填回工单、取一下时间，然后自己关窗口。
+        // 直接调页面自己的 doConfirm()：实测 Playwright 点这个 javascript: 链接窗口不关（2026-12-11）
+        const closed = page2.waitForEvent('close', {timeout: 15000});
+        await page2.evaluate(() => window.doConfirm()).catch(() => {}); // 窗口关掉时 evaluate 会报错，正常
+        await closed;
+    } finally {
+        page2.off('dialog', onDialog);
+    }
+    return {reused: true, bp};
+}
+
 async function saveCustomerPopup(page2) {
     const loadingOverlay = page2.locator('#progressloading');
 
@@ -366,12 +435,24 @@ async function createJobOnPage(businessPage, rightContentsFrame, data, repeat) {
         throw new Error(`Warranty check mismatch: GSPN says ${checkResult || '(no result)'}, case is ${data.warrantyType || '(not set)'}`);
     }
 
-    step('Filling customer details');
+    step('Finding the customer');
     const page2 = await openCustomerPopup(businessPage, rightContentsFrame);
-    await fillCustomerPopup(page2, data);
-    step('Saving customer');
-    await saveCustomerPopup(page2);
-    step('Saving the job');
+    // 第一次先找老客户；验证码重来那次（repeat）照旧新建、名字加数字
+    let customer = {reused: false, reason: repeat ? 'retry after captcha' : null};
+    if (!repeat) {
+        customer = await reuseExistingCustomer(page2, data).catch(error => {
+            console.log(`⚠️ could not reuse customer, creating a new one: ${error.message}`);
+            return {reused: false, reason: error.message};
+        });
+    }
+    if (!customer.reused) {
+        if (page2.isClosed()) throw new Error('Customer popup closed before a customer was set');
+        step('Creating the customer');
+        await fillCustomerPopup(page2, data);
+        step('Saving customer');
+        await saveCustomerPopup(page2);
+    }
+    step(customer.reused ? 'Saving the job (existing customer)' : 'Saving the job');
 
     //Finally, save the service order and extract the service number from the confirmation message
     const saveLink = rightContentsFrame.getByRole('row', {
@@ -393,8 +474,12 @@ async function createJobOnPage(businessPage, rightContentsFrame, data, repeat) {
     } catch (e) {
         const tableCaptcha = rightContentsFrame.locator('#tableCaptcha');
         if (await tableCaptcha.isVisible()) {
-            console.log('Captcha detected, retrying job creation...');
-            await createJob(businessPage, data, true);
+            // 验证码不交给人填：从头再建一次，新建客户、名字加随机数字（只影响 GSPN 里的客户名）
+            console.log(`🔐 Captcha on save (${customer.reused ? `existing customer ${customer.bp}` : 'new customer'}), retrying with a new customer...`);
+            if (repeat) throw new Error('GSPN asked for a captcha again after retrying with a new customer name');
+            step('Captcha: retrying with a new customer');
+            const retried = await createJobOnPage(businessPage, rightContentsFrame, data, true);
+            return {...retried, customer: {...retried.customer, captchaFirst: true, firstAttempt: customer}};
         } else {
             throw e;
         }
@@ -442,6 +527,8 @@ async function createJobOnPage(businessPage, rightContentsFrame, data, repeat) {
         checkResult,
         overseasModel,
         ascJobNo,
-        serviceNo
+        serviceNo,
+        // 存在 CaseAction.responsePayload 里，用来看复用老客户后还会不会要验证码
+        customer: {...customer, captcha: false}
     };
 }
