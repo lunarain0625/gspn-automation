@@ -511,8 +511,8 @@ class GspnClient {
                             await uploadJobAttachments(businessPage, data);
                         }
 
-                        //报价被拒,申请inspection fee
-                        if (data.quoteRejected) {
+                        //报价被拒且管理员勾了"申请 SAW"才向三星申请 inspection fee（默认不申请，Harry 2026-12-15）
+                        if (data.quoteRejected && data.requestSaw === true) {
                             step('Applying inspection fee');
                             await findJob(businessPage, data);
                             await applyInspectionFee(businessPage, data);
