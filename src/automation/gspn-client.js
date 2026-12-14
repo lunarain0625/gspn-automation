@@ -545,10 +545,22 @@ class GspnClient {
                     return addPartResult;
                 }
                 step('Creating parts PO');
+                // 建完 PO 工单页会自己重载（约 1.4 秒后，2026-12-14 实测），等它重载完直接改状态，
+                // 不用再搜一遍工单；没等到重载才退回重新打开。
+                const jobReloaded = businessPage.waitForEvent('framenavigated', {
+                    predicate: frame => frame.name() === 'rightContents',
+                    timeout: 20000
+                }).then(() => true).catch(() => false);
                 const po = await createPo(businessPage, data);
                 if (po?.success === false) return po;
                 step('Setting status to parts ordered');
-                await findJob(businessPage, data);
+                const rightFrame = businessPage.locator('iframe[name="rightContents"]').contentFrame();
+                const ready = await Promise.race([jobReloaded, businessPage.waitForTimeout(6000).then(() => false)])
+                    && await rightFrame.locator('#STATUS').waitFor({state: 'visible', timeout: 10000}).then(() => true).catch(() => false);
+                if (!ready) {
+                    console.log('↩️ Job page did not reload after the PO, opening it again');
+                    await findJob(businessPage, data);
+                }
                 await updateJobStatus(businessPage, 'ST030', 'HP045');
                 return po;
             }, 'addParts');
