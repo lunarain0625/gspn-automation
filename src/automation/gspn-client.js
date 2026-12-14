@@ -23,6 +23,7 @@ import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
 import {getDefaultCredentials} from './utils/credentials.js';
 import {describeActivity, finishActivity, runWithActivity, startActivity, step} from './utils/progress.js';
 import {attachDialogRecorder, collectGspnErrors, readPageErrors, withGspnMessages} from "./utils/gspn-messages.js";
+import {detectLoginTerms, waitForDashboardAcceptingTerms} from './utils/login-terms.js';
 
 const CONFIG = {
     baseUrl: 'https://gspn2.samsungcsportal.com',
@@ -731,19 +732,29 @@ class GspnClient {
 
         console.log('⏳ Waiting for MFA...');
 
-        const mfaOk = await page.waitForURL('**/main.jsp', {
-            timeout: this.config.loginTimeoutMs
-        }).then(() => true).catch(() => false);
+        // 大约每月一次，MFA 过了以后 GSPN 先要求重新同意条款（NDA / 隐私政策）才进首页，
+        // 这里自动同意，不然会一直等到超时。
+        const mfa = await waitForDashboardAcceptingTerms(page, this.config.loginTimeoutMs);
 
-        if (!mfaOk) {
-            console.error('❌ MFA verification timed out');
+        if (!mfa.ok) {
+            const stuckOnTerms = mfa.accepted.length > 0 || await detectLoginTerms(page).catch(() => null);
+            console.error(stuckOnTerms ? '❌ Stuck on the GSPN terms page after MFA' : '❌ MFA verification timed out');
             this.pendingLogin = null;
             await this.closeLoginContext();
-            return {
+            return stuckOnTerms ? {
+                success: false,
+                code: 'TERMS_NOT_ACCEPTED',
+                message: `GSPN asked to accept terms after MFA and did not go on to the dashboard`
+                    + (mfa.messages.length ? ` (GSPN: ${mfa.messages.join(' / ')})` : '')
+            } : {
                 success: false,
                 code: 'MFA_TIMEOUT',
                 message: `MFA verification timed out after ${this.config.loginTimeoutMs / 1000}s`
             };
+        }
+
+        if (mfa.accepted.length) {
+            console.log(`📜 Accepted GSPN terms during login: ${mfa.accepted.join(', ')}`);
         }
 
         this.pendingLogin = null;
@@ -758,7 +769,9 @@ class GspnClient {
         console.log('✅ Login success');
         return {
             success: true,
-            message: 'Login success'
+            message: mfa.accepted.length
+                ? `Login success (accepted GSPN terms: ${mfa.accepted.join(', ')})`
+                : 'Login success'
         };
     }
 
