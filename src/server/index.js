@@ -1,6 +1,12 @@
 import express from 'express';
 import gspnRoutes from './routes/gspn.routes.js';
 
+// 某个任务里漏接的 Promise 拒绝不能把整个服务带走：一崩溃 fly 就重启，两个 GSPN 会话全掉，
+// 要人重新过 MFA（2026-12-15 保修检查的 waitForResponse 漏接过一次）。只记日志，任务自己的报错照常返回。
+process.on('unhandledRejection', reason => {
+    console.error('⚠️ Unhandled promise rejection (kept running):', reason instanceof Error ? reason.stack : reason);
+});
+
 const app = express();
 const PORT = process.env.PORT || 3001;
 

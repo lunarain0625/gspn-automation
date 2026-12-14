@@ -381,14 +381,26 @@ export async function selectStatusAndReason(rightFrame, statuses, reason, {timeo
  */
 export async function clickWarrantyCheckAndWait({page, rightFrame, button, timeoutMs = 30000}) {
     const started = Date.now();
+    const loading = rightFrame.locator('#progressloading');
+    // 上一步（删配件 / 改状态）留下的遮罩没收起时点不动按钮，先等它
+    await loading.waitFor({state: 'hidden', timeout: 15000}).catch(() => {});
     const response = page.waitForResponse(
         r => (r.request().postData() || '').includes('cmd=ServiceOrderWtyCheckCmd'),
         {timeout: timeoutMs},
     );
-    await button.click();
+    // 点击失败时这个等待就没人 await 了，必须先挂上 catch，否则超时会变成未处理的拒绝把进程带走
+    response.catch(() => {});
+    try {
+        await button.click({timeout: 10000});
+    } catch (error) {
+        // Playwright 的 call log 里写着是谁挡住了按钮 / 按钮是否可见，带上方便查
+        const why = String(error.message).split('\n')
+            .filter(line => /intercepts|not visible|not enabled|detached|waiting for|element is/i.test(line))
+            .slice(-3).map(line => line.trim()).join(' / ');
+        throw new Error(`Warranty Check button could not be clicked${why ? ` (${why})` : ''}`);
+    }
     await response;
     // 回调 setWtyCheck 还会查 ADH 信息，查完收起遮罩
-    const loading = rightFrame.locator('#progressloading');
     await page.waitForTimeout(150);
     await loading.waitFor({state: 'hidden', timeout: 15000}).catch(() => {});
     console.log(`🛡️ warranty check done in GSPN (${Date.now() - started}ms)`);
