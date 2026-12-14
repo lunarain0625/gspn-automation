@@ -1,4 +1,4 @@
-import {clickUntil, handleConfirmNotice, handleWarrantyNotice} from "../utils/ui-helper.js";
+import {clickUntil, handleConfirmNotice, handleWarrantyNotice, selectStatusAndReason} from "../utils/ui-helper.js";
 
 export async function completeJob(businessPage, data) {
     const rightFrame = businessPage
@@ -24,8 +24,8 @@ export async function completeJob(businessPage, data) {
     await rightFrame.locator('#sENGINEER').selectOption('8286036813');
 
     //change status to closed
-    await rightFrame.locator('#STATUS').selectOption('ST035');
-    await rightFrame.locator('select[name="REASON"]').selectOption('HL005');
+    // 原因列表是选完状态后 Ajax 加载的，直接连着选会被刷新回第一项（11 号批量的"Monitoring/Aging"就是这么来的）
+    await selectStatusAndReason(rightFrame, ['ST035'], 'HL005');
 
     const serviceImg = rightFrame.locator('#SERVICE_IMG');
     if (await serviceImg.isVisible().catch(() => false)) {

@@ -581,9 +581,20 @@ class GspnClient {
                 step('Opening the job');
                 await findJob(businessPage, data);
                 step('Saving repair completed');
+                // 完工保存后工单页会自己重载，等它重载完直接 Billing，不用再搜一遍工单；没等到才重新打开
+                const jobReloaded = businessPage.waitForEvent('framenavigated', {
+                    predicate: frame => frame.name() === 'rightContents',
+                    timeout: 20000
+                }).then(() => true).catch(() => false);
                 await completeJob(businessPage, data);
                 step('Billing');
-                await findJob(businessPage, data);
+                const rightFrame = businessPage.locator('iframe[name="rightContents"]').contentFrame();
+                const ready = await Promise.race([jobReloaded, businessPage.waitForTimeout(6000).then(() => false)])
+                    && await rightFrame.locator('#STATUS').waitFor({state: 'visible', timeout: 10000}).then(() => true).catch(() => false);
+                if (!ready) {
+                    console.log('↩️ Job page did not reload after completing, opening it again');
+                    await findJob(businessPage, data);
+                }
                 return await billingJob(businessPage, data);
             }, 'completeJob');
 
