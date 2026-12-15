@@ -11,7 +11,7 @@ import {addParts} from "./tasks/add-parts.js";
 import {createPo} from "./tasks/create-po.js";
 import {getDeviceInfoBySn} from "./tasks/get-device-info-by-sn.js";
 import {updateJobStatus} from "./tasks/update-job-status.js";
-import {billingJob} from "./tasks/billing-job.js";
+import {billingJob, ensureBilled} from "./tasks/billing-job.js";
 import {getJobStatus} from "./tasks/get-job-status.js";
 import {getJobInfo} from "./tasks/get-job-info.js";
 import {uploadJobAttachments} from "./tasks/upload-job-attachments.js";
@@ -602,7 +602,7 @@ class GspnClient {
                     console.log('↩️ Job page did not reload after completing, opening it again');
                     await findJob(businessPage, data);
                 }
-                return await billingJob(businessPage, data);
+                return await billingJob(businessPage, data, {reopen: () => findJob(businessPage, data)});
             }, 'completeJob');
 
         } finally {
@@ -620,6 +620,9 @@ class GspnClient {
                 // 1️⃣ 先找到 job
                 step('Opening the job');
                 await findJob(businessPage, data);
+                // 完工时 Billing 没存上的话 GSPN 不让交付：先补上
+                step('Checking billing');
+                if (await ensureBilled(businessPage)) await findJob(businessPage, data);
                 step('Saving goods delivered');
                 return await deliverGood(businessPage, data);
             }, 'deliverGood');
