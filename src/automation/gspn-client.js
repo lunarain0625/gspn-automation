@@ -255,6 +255,7 @@ class GspnClient {
     async withBusinessPage(task, label = 'task') {
         const activity = startActivity(label);
         this.activity = activity;
+        this.inflight = (this.inflight ?? 0) + 1;
         let ok = false;
         try {
             const result = await runWithActivity(activity, () => this.runOnBusinessPage(task, label));
@@ -263,7 +264,44 @@ class GspnClient {
         } finally {
             this.lastActivity = finishActivity(activity, ok);
             if (this.activity === activity) this.activity = null;
+            this.inflight -= 1;
+            // 查询 client 可能同时跑几个任务，只在最后一个结束时清场，免得关掉别人正在用的弹窗
+            if (this.inflight === 0) await this.sweepStrayPages(label);
         }
+    }
+
+    /**
+     * 关掉没人用的页面：任务里 GSPN 自己弹出的窗口、任务出错时没关的弹窗、
+     * 失败的会话恢复留下的 context。每个页面一个渲染进程（45–120 MB），
+     * fly.io 1 GB 的机器跑 4–5 小时就会被塞满（2026-12-15：21 个 Chrome 进程、只剩 68 MB）。
+     * 只留主页面和业务页；正在登录时不动。
+     */
+    async sweepStrayPages(reason = '') {
+        if (!this.browser || this.isLoggingIn || this.adopting || (this.inflight ?? 0) > 0) return 0;
+        let closed = 0;
+        const urls = [];
+        for (const ctx of this.browser.contexts()) {
+            if (ctx === this.loginContext) continue;
+            if (ctx !== this.context) {
+                urls.push('(old context)');
+                await ctx.close().catch(() => {});
+                closed++;
+                continue;
+            }
+            for (const p of ctx.pages()) {
+                if (p === this.page || p === this.businessPage || p.isClosed()) continue;
+                urls.push(p.url().replace(/\?.*$/, '').slice(-60));
+                await p.close().catch(() => {});
+                closed++;
+            }
+        }
+        if (closed) console.log(`🧹 [${this.name}] closed ${closed} stray page(s) after ${reason}: ${urls.join(', ')}`);
+        return closed;
+    }
+
+    pageCount() {
+        if (!this.browser) return 0;
+        return this.browser.contexts().reduce((n, c) => n + c.pages().length, 0);
     }
 
     async runOnBusinessPage(task, label) {
@@ -661,6 +699,15 @@ class GspnClient {
      */
     async adoptSession(storageState, {username = null, password = null, personal = false} = {}, source = 'shared') {
         await this.initBrowser();
+        this.adopting = true;
+        try {
+            return await this.adoptSessionInner(storageState, {username, password, personal}, source);
+        } finally {
+            this.adopting = false;
+        }
+    }
+
+    async adoptSessionInner(storageState, {username, password, personal}, source) {
         const context = await this.browser.newContext({storageState});
         const page = await context.newPage();
         page.setDefaultTimeout(this.config.defaultTimeoutMs);
@@ -938,7 +985,7 @@ class GspnClient {
 
     async keepAliveOnce(label = "[trigger by timer]") {
         console.log(label, "isBusy:", this.isBusy, "isLoggingIn:", this.isLoggingIn, "page alive:", this.page && !this.page.isClosed());
-        if (this.isBusy || this.isLoggingIn || !this.page || this.page.isClosed()) return;
+        if (this.isBusy || this.isLoggingIn || (this.inflight ?? 0) > 0 || !this.page || this.page.isClosed()) return;
 
         try {
             await this.page.goto(this.config.dashboardUrl, {
@@ -957,6 +1004,8 @@ class GspnClient {
             this.businessPage = null;
             await this.ensureBusinessPage();
             console.log('🚀 keep alive: fresh business page opened');
+            await this.sweepStrayPages('keep alive');
+            console.log(`📄 [${this.name}] open pages: ${this.pageCount()}`);
             await this.publishSession();
         } catch (e) {
             this.businessPage = null;

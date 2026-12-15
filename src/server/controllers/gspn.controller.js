@@ -365,12 +365,14 @@ export async function gspnStateController(req, res) {
                 isBusy: gspnClient.isBusy,
                 username: gspnClient.currentCredentials.username,
                 activity: gspnClient.activityState(),
+                openPages: gspnClient.pageCount(),
             },
             queryClient: {
                 isLoggedIn: gspnQueryClient.isLoggedIn,
                 isBusy: gspnQueryClient.isBusy,
                 username: gspnQueryClient.currentCredentials.username,
                 activity: gspnQueryClient.activityState(),
+                openPages: gspnQueryClient.pageCount(),
             },
             success: true,
         });
