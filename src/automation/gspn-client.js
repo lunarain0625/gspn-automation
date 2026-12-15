@@ -24,6 +24,7 @@ import {getDefaultCredentials} from './utils/credentials.js';
 import {describeActivity, finishActivity, runWithActivity, startActivity, step} from './utils/progress.js';
 import {attachDialogRecorder, collectGspnErrors, readPageErrors, withGspnMessages} from "./utils/gspn-messages.js";
 import {detectLoginTerms, waitForDashboardAcceptingTerms} from './utils/login-terms.js';
+import {clearSharedSession, loadSharedSession, saveSharedSession} from './utils/session-store.js';
 
 const CONFIG = {
     baseUrl: 'https://gspn2.samsungcsportal.com',
@@ -51,8 +52,11 @@ const LOGIN_SELECTORS = {
 };
 
 class GspnClient {
-    constructor(config = CONFIG) {
+    constructor(config = CONFIG, name = 'client') {
         this.config = config;
+        this.name = name;
+        // 另一个 client（写 / 查各一个）。两边共用同一个 GSPN 会话：一个登上了另一个直接复制 cookie，只过一次 MFA
+        this.peer = null;
         this.browser = null;
         this.context = null;
         this.page = null;
@@ -185,6 +189,9 @@ class GspnClient {
         this.isLoggedIn = alive;
 
         if (alive) return;
+
+        // 真登录要人去点 MFA：先试试另一个 client 的会话 / main-app 里存的会话
+        if (await this.restoreSharedSession('session expired')) return;
 
         const result = await this.performLogin();
 
@@ -624,22 +631,87 @@ class GspnClient {
     }
 
     async checkSessionAlive() {
-        await this.page.goto(this.config.dashboardUrl, {
-            waitUntil: 'domcontentloaded'
-        });
-        await this.page.waitForLoadState('networkidle').catch(() => {
-        });
-        const loginIdInput = this.page.locator('#login_form_all input[name="LOGIN_ID"]');
-        const isLoginPage = await loginIdInput.isVisible().catch(() => false);
-        const currentUrl = this.page.url();
-
-        const alive = !isLoginPage && /main\.jsp/.test(currentUrl);
+        const alive = await this.isDashboard(this.page);
 
         if (!alive) {
             this.businessPage = null;
         }
 
         return alive;
+    }
+
+    /** 打开首页，看是不是还登录着（被踢回登录页 = 会话没了） */
+    async isDashboard(page) {
+        await page.goto(this.config.dashboardUrl, {
+            waitUntil: 'domcontentloaded'
+        });
+        await page.waitForLoadState('networkidle').catch(() => {
+        });
+        const loginIdInput = page.locator('#login_form_all input[name="LOGIN_ID"]');
+        const isLoginPage = await loginIdInput.isVisible().catch(() => false);
+        return !isLoginPage && /main\.jsp/.test(page.url());
+    }
+
+    /**
+     * 用别人的登录状态（cookie）开一个新 context，确认真的登录着才换上；不行就丢掉，旧会话不动。
+     * 2026-12-15 实测：同一个 GSPN 会话两个浏览器同时用没问题，全新浏览器带上 cookie 直接进首页。
+     */
+    async adoptSession(storageState, {username = null, password = null, personal = false} = {}, source = 'shared') {
+        await this.initBrowser();
+        const context = await this.browser.newContext({storageState});
+        const page = await context.newPage();
+        page.setDefaultTimeout(this.config.defaultTimeoutMs);
+
+        const alive = await this.isDashboard(page).catch(() => false);
+        if (!alive) {
+            await context.close().catch(() => {});
+            console.log(`🔁 [${this.name}] ${source} session is not logged in any more`);
+            return false;
+        }
+
+        if (this.businessPage) await this.businessPage.close().catch(() => {});
+        this.businessPage = null;
+        if (this.context && this.context !== context) await this.context.close().catch(() => {});
+        this.context = context;
+        this.page = page;
+        this.isLoggedIn = true;
+        this.usingPersonal = personal;
+        this.currentCredentials = {username: username ?? this.currentCredentials.username, password: password ?? null};
+        await context.storageState({path: this.config.storagePath}).catch(() => {});
+        console.log(`🔗 [${this.name}] using the ${source} GSPN session (${username ?? 'unknown account'}) — no MFA needed`);
+        this.startKeepAlive();
+        return true;
+    }
+
+    /** 先复制另一个 client 的会话，不行再取 main-app 里存的。都不行返回 false（要真登录） */
+    async restoreSharedSession(reason = '', {peerOnly = false} = {}) {
+        if (this.isLoggingIn) return false;
+        this.isLoggingIn = true;   // 挡住 keep alive
+        try {
+            const peer = this.peer;
+            if (peer?.isLoggedIn && peer.context) {
+                const state = await peer.context.storageState().catch(() => null);
+                if (state && await this.adoptSession(state, {...peer.currentCredentials, personal: peer.usingPersonal}, `${peer.name} client's`)) return true;
+            }
+            if (peerOnly) return false;
+            const saved = await loadSharedSession();
+            if (saved && await this.adoptSession(saved.state, {username: saved.username, personal: saved.personal}, `saved (${saved.savedAt})`)) return true;
+            if (reason) console.log(`🔐 [${this.name}] no usable shared session (${reason})`);
+            return false;
+        } catch (error) {
+            console.warn(`⚠️ [${this.name}] restoring the shared session failed: ${error.message}`);
+            return false;
+        } finally {
+            this.isLoggingIn = Boolean(this.pendingLogin);
+        }
+    }
+
+    /** 把当前会话存到 main-app，给另一个 client / 重启后用 */
+    async publishSession() {
+        if (!this.isLoggedIn || !this.context) return;
+        const state = await this.context.storageState().catch(() => null);
+        if (!state?.cookies?.length) return;
+        await saveSharedSession({state, username: this.currentCredentials.username ?? null, personal: this.usingPersonal});
     }
 
     async performLogin(username = null, password = null) {
@@ -790,6 +862,7 @@ class GspnClient {
         this.usingPersonal = this.loginIsPersonal;
         this.isLoggedIn = true;
         console.log('✅ Login success');
+        await this.publishSession();
         return {
             success: true,
             message: mfa.accepted.length
@@ -881,6 +954,7 @@ class GspnClient {
             this.businessPage = null;
             await this.ensureBusinessPage();
             console.log('🚀 keep alive: fresh business page opened');
+            await this.publishSession();
         } catch (e) {
             this.businessPage = null;
             console.log('⚠️ keep alive failed');
@@ -941,10 +1015,11 @@ class GspnClient {
             this.keepAliveTimer = null;
         }
 
-        // 删除持久化登录状态
+        // 删除持久化登录状态（本地文件 + main-app 里共用的那份）
         if (fs.existsSync(this.config.storagePath)) {
             fs.unlinkSync(this.config.storagePath);
         }
+        await clearSharedSession();
 
         // 关闭旧的 popup
         if (this.businessPage && !this.businessPage.isClosed()) {
@@ -997,6 +1072,24 @@ class GspnClient {
     }
 }
 
-export const gspnClient = new GspnClient();
-export const gspnQueryClient = new GspnClient();
+export const gspnClient = new GspnClient(CONFIG, 'workflow');
+export const gspnQueryClient = new GspnClient(CONFIG, 'query');
+gspnClient.peer = gspnQueryClient;
+gspnQueryClient.peer = gspnClient;
+
+/**
+ * 启动时（fly.io 重启 / 上线后）把 main-app 里存的会话取回来，GSPN 那边没过期就不用重新登录。
+ * 只恢复，不登录：这时候没人去点 MFA。
+ */
+export async function restoreSessionsOnStartup() {
+    for (const client of [gspnClient, gspnQueryClient]) {
+        try {
+            if (!(await client.restoreSharedSession('startup'))) {
+                console.log(`🔐 [${client.name}] not logged in after startup — log in from the portal`);
+            }
+        } catch (error) {
+            console.warn(`⚠️ [${client.name}] startup restore failed: ${error.message}`);
+        }
+    }
+}
 export {GspnClient};

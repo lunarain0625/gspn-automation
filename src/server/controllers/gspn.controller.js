@@ -34,6 +34,11 @@ async function loginOneClient(name) {
         return {success: true, message: 'Already logged in'};
     }
 
+    // 另一个 client 刚登上：直接复制它的会话，不用再过一次 MFA
+    if (await client.restoreSharedSession('', {peerOnly: true})) {
+        return {success: true, message: 'Shared the session of the other client'};
+    }
+
     const {usePersonalAccount, username, password} = pendingCredentials ?? {};
     return await client.login(usePersonalAccount, username, password);
 }
