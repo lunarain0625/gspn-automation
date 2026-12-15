@@ -312,6 +312,8 @@ export async function warrantyCheckWatchingRepeat({page, trigger, isReady, actio
     const dialogWatcher = dialog => {
         const message = dialog.message();
         if (!HARMLESS_WTY_DIALOGS.test(message)) suspiciousDialog = message;
+        // 挂了监听器 Playwright 就不自动关弹窗；没别人处理的话弹窗会一直挂着把页面卡死。兜底关掉（已处理过的会抛错，吞掉）
+        setTimeout(() => { dialog.dismiss().catch(() => {}); }, 1200);
     };
     let popupPage = null;
     const pageWatcher = p => {

@@ -1,7 +1,14 @@
 import {warrantyCheckWatchingRepeat} from "../utils/ui-helper.js";
 import {formatGspnDate} from "../utils/gspn-helper.js";
+import {attachDialogRecorder} from "../utils/gspn-messages.js";
+import {step} from "../utils/progress.js";
 
-export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkWarranty) {
+/**
+ * 这个任务自己开一个 Business 窗口。2026-12-15：这个窗口以前没人处理 GSPN 弹窗，
+ * 而 warranty check 的监听器一挂上，Playwright 就不再自动关弹窗 → 弹窗挂着、页面卡死、点击 30 秒超时。
+ * 现在挂上记录器（记下 GSPN 原话进报错、1 秒后替它关掉）。
+ */
+export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkWarranty, {dialogs = []} = {}) {
     console.log('🔎 Get device info by serialNumber:', serialNumber);
     console.log('🔎 Get device info by purchaseDate:', purchaseDate);
     console.log('🔎 Get device info by checkWarranty:', checkWarranty);
@@ -11,6 +18,7 @@ export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkW
     await menuFrame.getByText('Business').click();
 
     const newBusinessPage = await popupPromise;
+    attachDialogRecorder(newBusinessPage, dialogs);
     await newBusinessPage.waitForSelector('iframe[name="leftMenus"]');
 
     try {
@@ -33,6 +41,7 @@ export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkW
                 .click();
         }
 
+        step('Opening Create New Service Order');
         await leftMenuFrame.getByRole('cell', {
             name: 'Create New Service Order',
             exact: true
@@ -41,6 +50,7 @@ export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkW
             .getByRole('cell', {name: 'Service Tracking > Create New Service Order CREATE NEW SERVICE ORDER     Save'})
             .locator('#IMEI');
 
+        step('Looking up the IMEI / serial');
         await imeiInput.fill(serialNumber || '');
         await imeiInput.press('Enter');
         // 等 IMEI 查完：型号框有值。以前回车后立刻等遮罩"消失"，遮罩还没出现就直接读，可能读到空型号误报找不到
@@ -73,6 +83,7 @@ export async function getDeviceInfoBySn(page, serialNumber, purchaseDate, checkW
             };
         }
 
+        step('Warranty check');
         if (purchaseDate) {
             await rightFrame.locator('#PURCHASE_DATE').fill(formatGspnDate(purchaseDate));
             await rightFrame.locator('#PURCHASE_DATE').press('Tab');

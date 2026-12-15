@@ -401,7 +401,7 @@ class GspnClient {
         this.isBusy = true;
         try {
             return await this.withBusinessPage(async () => {
-                return await getDeviceInfoBySn(this.page, serialNumber, purchaseDate, checkWarranty);
+                return await getDeviceInfoBySn(this.page, serialNumber, purchaseDate, checkWarranty, {dialogs: this.gspnDialogs});
             }, 'getDeviceInfoBySn');
         } finally {
             this.isBusy = false;
