@@ -50,20 +50,35 @@ export async function findJob(businessPage, data) {
     })
 
     // Edit 偶尔点了没反应（2026-12-11 线上、12-14 本地各一次：8 秒内详情页没出来）。
-    // 还在搜索结果页（Edit 还在）就再点，最多 3 次；点过去了 Edit 就没了，只等详情页。
+    // 但 GSPN 慢的时候点是点上了，只是详情页要 6 秒以上才回来（12-15 实测），这时再点一次反而要多等 5 秒点击超时。
+    // 所以盯着 rightContents 有没有发出导航请求：发了就耐心等（最多再 20 秒），真没反应才再点，最多 3 次。
     const title = rightContentsFrame.getByText('SERVICE ORDER DETAIL INFORMATION');
-    for (let attempt = 1; attempt <= 3; attempt++) {
-        if (await editLink.isVisible().catch(() => false)) {
-            await editLink.click({timeout: 5000}).catch(error => {
-                console.warn(`⚠️ Edit click on ${data.vendorRa} failed (attempt ${attempt}): ${error.message.split('\n')[0]}`);
-            });
+    let loadingSince = null;
+    const onRequest = request => {
+        if (request.isNavigationRequest() && request.frame().name() === 'rightContents') loadingSince ??= Date.now();
+    };
+    businessPage.on('request', onRequest);
+    try {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            loadingSince = null;
+            if (await editLink.isVisible().catch(() => false)) {
+                await editLink.click({timeout: 5000}).catch(error => {
+                    console.warn(`⚠️ Edit click on ${data.vendorRa} failed (attempt ${attempt}): ${error.message.split('\n')[0]}`);
+                });
+            }
+            let opened = await title.waitFor({state: 'visible', timeout: 6000}).then(() => true).catch(() => false);
+            if (!opened && loadingSince) {
+                console.log(`⏳ Service order ${data.vendorRa} detail is still loading, waiting (attempt ${attempt})`);
+                opened = await title.waitFor({state: 'visible', timeout: 20000}).then(() => true).catch(() => false);
+            }
+            if (opened) {
+                if (attempt > 1) console.log(`✅ Service order ${data.vendorRa} opened on attempt ${attempt}`);
+                return {success: true};
+            }
+            console.log(`⏱️ Service order ${data.vendorRa} detail not shown after Edit (attempt ${attempt}${loadingSince ? ', page did load something' : ', no page load started'})`);
         }
-        const opened = await title.waitFor({state: 'visible', timeout: 6000}).then(() => true).catch(() => false);
-        if (opened) {
-            if (attempt > 1) console.log(`✅ Service order ${data.vendorRa} opened on attempt ${attempt}`);
-            return {success: true};
-        }
-        console.log(`⏱️ Service order ${data.vendorRa} detail not shown after Edit (attempt ${attempt})`);
+    } finally {
+        businessPage.off('request', onRequest);
     }
 
     // 调用方都直接往下走，不看返回值，所以这里必须抛错，否则后面的步骤会在错的页面上乱点

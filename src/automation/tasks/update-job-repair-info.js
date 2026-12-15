@@ -1,4 +1,4 @@
-import {clickUntil, clickWarrantyCheckAndWait, handleConfirmNotice, selectStatusAndReason} from "../utils/ui-helper.js";
+import {clickUntil, clickWarrantyCheckAndWait, closeDatepicker, handleConfirmNotice, selectStatusAndReason} from "../utils/ui-helper.js";
 import {step} from "../utils/progress.js";
 import {formatGspnDate, isPhoneLockCase, normalizeWarrantyResult} from "../utils/gspn-helper.js";
 import {handleBilling, handleBillingCancel} from "./billing-job.js";
@@ -26,6 +26,7 @@ export async function updateJobRepairInfo(businessPage, data) {
 
     await rightFrame.locator('#PURCHASE_DATE').fill(formatGspnDate(data.purchaseDate));
     await rightFrame.locator('#PURCHASE_DATE').press('Tab');
+    await closeDatepicker(rightFrame);
 
     if (data.warrantyType === 'OW') {
         if (isPhoneLockCase(data)) {

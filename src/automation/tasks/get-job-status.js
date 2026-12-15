@@ -1,4 +1,4 @@
-import {clickUntil, fillVisibleInputById, handleConfirmNotice} from "../utils/ui-helper.js";
+import {readStatusAndReason} from "../utils/ui-helper.js";
 
 export async function getJobStatus(businessPage) {
 
@@ -9,10 +9,7 @@ export async function getJobStatus(businessPage) {
     await rightFrame.locator('#STATUS').waitFor({state: 'visible'}).catch(() => {
     });
 
-    //change status
-    const status = await rightFrame.locator('#STATUS').inputValue();
-    await businessPage.waitForTimeout(1000);
-    const reason = await rightFrame.locator('select[name="REASON"]').inputValue();
+    const {status, reason} = await readStatusAndReason(rightFrame);
     //extract create date
     const jobInfoText = await rightFrame
         .locator('span[title*="Object ID // Wty Bill No // ASC Job No // Create Date"]')

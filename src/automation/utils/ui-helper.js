@@ -379,11 +379,26 @@ export async function selectStatusAndReason(rightFrame, statuses, reason, {timeo
  * 以前点完只等最多 3 秒遮罩、再看 #IN_OUT_WTY 有没有值；可这一格建活时就有值，Knox Guard 一慢就当成做完了，
  * 保存时 GSPN 报"保修条件变了"。现在等 ServiceOrderWtyCheckCmd 的响应。
  */
+/**
+ * 收起 GSPN 的 jQuery 日期选择器。填购买日期时光标进了日期框就会弹日历；线上窗口小（1280×720），
+ * 日历正好盖住 Warranty Check 按钮，点不到（2026-12-15 三单失败，报"GSPN did not answer after 3 tries"）。
+ */
+export async function closeDatepicker(rightFrame) {
+    await rightFrame.locator('body').evaluate(() => {
+        const $ = window.jQuery;
+        try { if ($?.datepicker?._hideDatepicker) $.datepicker._hideDatepicker(); } catch { /* 没有日历就算了 */ }
+        const div = document.getElementById('ui-datepicker-div');
+        if (div) div.style.display = 'none';
+        if (document.activeElement && /DATE/i.test(document.activeElement.id || '')) document.activeElement.blur();
+    }).catch(() => {});
+}
+
 export async function clickWarrantyCheckAndWait({page, rightFrame, button, timeoutMs = 30000}) {
     const started = Date.now();
     const loading = rightFrame.locator('#progressloading');
     // 上一步（删配件 / 改状态）留下的遮罩没收起时点不动按钮，先等它
     await loading.waitFor({state: 'hidden', timeout: 15000}).catch(() => {});
+    await closeDatepicker(rightFrame);
     const response = page.waitForResponse(
         r => (r.request().postData() || '').includes('cmd=ServiceOrderWtyCheckCmd'),
         {timeout: timeoutMs},
@@ -404,4 +419,21 @@ export async function clickWarrantyCheckAndWait({page, rightFrame, button, timeo
     await page.waitForTimeout(150);
     await loading.waitFor({state: 'hidden', timeout: 15000}).catch(() => {});
     console.log(`🛡️ warranty check done in GSPN (${Date.now() - started}ms)`);
+}
+
+/**
+ * 读工单页的 #STATUS 和 REASON。2026-12-15 实测：工单一打开原因就已经填好，
+ * 以前读状态后固定等 1 秒再读原因。现在原因下拉有选项就读，最多等 3 秒兜底。
+ */
+export async function readStatusAndReason(rightFrame, {timeoutMs = 3000} = {}) {
+    const status = await rightFrame.locator('#STATUS').inputValue();
+    const reasonSelect = rightFrame.locator('select[name="REASON"]');
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const ready = await reasonSelect.evaluate(el => el.options.length > 0).catch(() => false);
+        if (ready) break;
+        await new Promise(r => setTimeout(r, 100));
+    }
+    const reason = await reasonSelect.inputValue().catch(() => '');
+    return {status, reason};
 }

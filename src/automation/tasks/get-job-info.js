@@ -1,4 +1,4 @@
-import {clickUntil, fillVisibleInputById, handleConfirmNotice} from "../utils/ui-helper.js";
+import {readStatusAndReason} from "../utils/ui-helper.js";
 import {normalizeWarrantyResult} from "../utils/gspn-helper.js";
 
 export async function getJobInfo(businessPage) {
@@ -25,8 +25,6 @@ export async function getJobInfo(businessPage) {
     const [vendorRa, warrantyBillNo, ascJobNo, createDate] = cleanedJobInfoText
         .split('//')
         .map(v => v.trim());
-
-    // await businessPage.waitForTimeout(3000);
 
     //get customer info
     const customerFirstName = await rightFrame.locator('#divCustomer').locator('#NAME_FIRST').inputValue();
@@ -69,9 +67,7 @@ export async function getJobInfo(businessPage) {
             inputs.map(input => input.value.trim()).filter(Boolean)
         );
 
-    //change status
-    const status = await rightFrame.locator('#STATUS').inputValue();
-    const reason = await rightFrame.locator('select[name="REASON"]').inputValue();
+    const {status, reason} = await readStatusAndReason(rightFrame);
 
 
     return {

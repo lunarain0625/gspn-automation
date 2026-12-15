@@ -119,18 +119,35 @@ async function openServiceOrderManagementLight(businessPage) {
     return rightFrame;
 }
 
+/**
+ * 搜索是表单提交：整个 rightContents 重新加载，新页面一到结果就在里面（2026-12-15 实测：
+ * 遮罩消失和 Total 出现是同一时刻）。所以等这一次导航 + DOM 解析完就读，不再固定等 1 秒。
+ * 没看到导航（比如页面 alert 中止了搜索）就退回老办法：等遮罩 + 1 秒。
+ */
+async function searchAndWait(businessPage, rightFrame, run) {
+    const navigation = businessPage
+        .waitForEvent('framenavigated', {predicate: f => f.name() === 'rightContents', timeout: 30000})
+        .catch(() => null);
+    await run();
+    const frame = await navigation;
+    const loading = rightFrame.locator('#progressloading');
+    if (frame) {
+        await frame.waitForLoadState('domcontentloaded').catch(() => {});
+        await loading.waitFor({state: 'hidden', timeout: 30000}).catch(() => {});
+        return;
+    }
+    await loading.waitFor({state: 'hidden', timeout: 30000}).catch(() => {});
+    await businessPage.waitForTimeout(1000);
+}
+
 async function runQuickSearch(businessPage, rightFrame, statusFilter) {
     await rightFrame.locator('select[name="status1"]').selectOption(statusFilter);
     // --ALL-- 覆盖两个 ASC 账号
     await rightFrame.locator('select[name="asc_code"]').selectOption('');
 
-    const loading = rightFrame.locator('#progressloading');
     // 页面上有两个 "Search" 链接：主搜索 displaySearch 和客户查询 searchPopCustomer，
     // 用 onclick 精确定位主搜索按钮
-    await rightFrame.locator('a[onclick^="displaySearch"]').click();
-    await loading.waitFor({state: 'visible', timeout: 3000}).catch(() => {});
-    await loading.waitFor({state: 'hidden', timeout: 30000}).catch(() => {});
-    await businessPage.waitForTimeout(1000);
+    await searchAndWait(businessPage, rightFrame, () => rightFrame.locator('a[onclick^="displaySearch"]').click());
 }
 
 async function parseResultTable(rightFrame) {
@@ -199,6 +216,7 @@ async function runDetailedSearch(businessPage, rightFrame, status2, fromStr, toS
         w.displaySearch(page, 0);
     }, {status2, fromStr, toStr, page});
 
+    // 详细搜索（取消单，目前没有调用方）保持原来的等法
     const loading = rightFrame.locator('#progressloading');
     await loading.waitFor({state: 'visible', timeout: 3000}).catch(() => {});
     await loading.waitFor({state: 'hidden', timeout: 30000}).catch(() => {});
