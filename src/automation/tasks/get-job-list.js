@@ -377,18 +377,24 @@ export async function findJobsByAscJobNo(businessPage, ascJobNos) {
     for (const ascJobNo of ascJobNos) {
         const entry = {ascJobNo, jobs: [], dialogs: [], notes: []};
         for (const account of accounts) {
+          const onDialog = (dialog) => { entry.dialogs.push(`${account}: ${dialog.message()}`); };
+          try {
+            // 上一次搜索的 loading 遮罩还在会挡住点击（2026-12-16 线上一次整批失败）
+            await rightFrame.locator('#progressloading').waitFor({state: 'hidden', timeout: 60000}).catch(() => {});
             await rightFrame.locator('#service_order_no').fill('');
             await rightFrame.locator('[name="asc_job_no"]').fill(ascJobNo);
             await rightFrame.locator('select[name="asc_code"]').selectOption(account);
-            const onDialog = (dialog) => { entry.dialogs.push(`${account}: ${dialog.message()}`); };
             businessPage.on('dialog', onDialog);
             // 跟 find-job 一样：结果是 Ajax 填进表格的，以出现 Edit 链接为准（搜不到就等满 10 秒）
             await rightFrame.getByRole('link', {name: 'Unique Search'}).click();
             await rightFrame.getByRole('link', {name: 'Edit'}).first().waitFor({state: 'visible', timeout: 10000}).catch(() => {});
+            await rightFrame.locator('#progressloading').waitFor({state: 'hidden', timeout: 60000}).catch(() => {});
             businessPage.off('dialog', onDialog);
             const result = await parseResultTable(rightFrame);
             if (result.error) entry.notes.push(`${account}: ${result.error}`);
             for (const job of result.jobs) {
+                // 搜不到时表格里可能还是上一次的结果，只认 ASC Job No 一致的行
+                if (job.ascJobNo.toUpperCase() !== ascJobNo.toUpperCase()) continue;
                 entry.jobs.push({
                     ...job,
                     account,
@@ -396,6 +402,10 @@ export async function findJobsByAscJobNo(businessPage, ascJobNos) {
                     reason: job.reasonText ? (REASON_CODE_BY_LABEL[job.reasonText] ?? null) : null,
                 });
             }
+          } catch (error) {
+            entry.notes.push(`${account}: ${error.message.split('\n')[0]}`);
+            businessPage.off('dialog', onDialog);
+          }
             if (entry.jobs.length) break;
         }
         results.push(entry);
