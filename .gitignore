@@ -3,3 +3,4 @@ node_modules
 state.json
 src/tests/state.json
 debug
+debug-solvup

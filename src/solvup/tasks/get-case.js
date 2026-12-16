@@ -1,0 +1,94 @@
+/**
+ * 读一张 Solvup 单的门户详情页（/requests/view/<id>）。
+ * 比 API 多的：notes 带提交人 / 当时状态 / 可见范围 / 时间 / 附件；还有这张单当前能做哪些状态操作。
+ */
+import {step} from '../../automation/utils/progress.js';
+import {SOLVUP_BASE, SolvupError} from '../solvup-client.js';
+import {statusCodeFromText} from '../utils/status-codes.js';
+
+/** 门户时间 `15-12-2026 17:27:55` / `01-12-2026 16:06 PM`（墨尔本本地时间）→ `2026-12-15 17:27:55`，时区换算留给 main-app */
+export function normalisePortalTime(value) {
+    const m = /^(\d{2})-(\d{2})-(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(value ?? '').trim());
+    if (!m) return null;
+    return `${m[3]}-${m[2]}-${m[1]} ${m[4].padStart(2, '0')}:${m[5]}:${m[6] ?? '00'}`;
+}
+
+export async function getSolvupCase(page, client, caseId) {
+    const id = String(caseId).trim();
+    if (!/^\d{6,10}$/.test(id)) throw new SolvupError(`Invalid Solvup case id: ${caseId}`, 'BAD_INPUT');
+
+    step('Open case');
+    await client.open(page, `${SOLVUP_BASE}/requests/view/${id}`);
+
+    step('Read case');
+    const raw = await page.evaluate(() => {
+        const text = (el) => (el?.innerText ?? '').replace(/ /g, ' ').trim();
+        const heading = [...document.querySelectorAll('h1,h2,h3,h4')].map(text).find(t => /^Case status:/i.test(t)) ?? null;
+        const panels = {};
+        let notes = [];
+        for (const panel of document.querySelectorAll('.panel')) {
+            const title = text(panel.querySelector('.panel-heading'));
+            if (!title) continue;
+            const tables = [...panel.querySelectorAll('table')].filter(t => !t.parentElement.closest('table'));
+            const readTable = (table) => {
+                const out = {};
+                const links = [];
+                for (const tr of table.querySelectorAll(':scope > tbody > tr, :scope > tr')) {
+                    const cells = [...tr.children].filter(c => c.tagName === 'TD' || c.tagName === 'TH');
+                    if (cells.length < 2) continue;
+                    const label = text(cells[0]).replace(/:\s*$/, '');
+                    if (!label) continue;
+                    out[label] = text(cells[1]);
+                    for (const a of cells[1].querySelectorAll('a[href]')) {
+                        links.push({label, name: text(a), url: a.href});
+                    }
+                }
+                return {fields: out, links};
+            };
+            if (/^Request Notes/i.test(title)) {
+                notes = tables.map(readTable).filter(t => Object.keys(t.fields).length);
+            } else if (tables.length) {
+                panels[title] = Object.assign({}, ...tables.map(t => readTable(t).fields));
+            }
+        }
+        const vendorRa = document.querySelector('[name="data[Request][vendor_ra]"]')?.value ?? null;
+        const serial = document.querySelector('[name="data[Request][serial_number]"]')?.value ?? null;
+        // 这张单现在能提交哪些状态（门户按当前状态只放出能做的表单）
+        const actions = [...document.querySelectorAll('form[action*="/requests/change_status/"]')].map(f => {
+            const status = f.querySelector('[name="data[Request][status]"]');
+            const radios = [...f.querySelectorAll('input[type=radio][name="data[Request][status]"]')].map(r => Number(r.value));
+            const submit = f.querySelector('[type=submit], button');
+            return {
+                form: f.id || null,
+                targetStatus: radios.length ? radios : status ? [Number(status.value)] : [],
+                button: text(submit) || submit?.value || null,
+            };
+        }).filter(a => a.targetStatus.length);
+        return {heading, panels, notes, vendorRa, serial, actions, title: document.title};
+    });
+
+    if (!raw.heading) {
+        throw new SolvupError(`Solvup: case ${id} has no "Case status" on its page — not found or not ours (page: ${raw.title})`, 'NOT_FOUND');
+    }
+
+    const statusText = raw.heading.replace(/^Case status:\s*/i, '').trim();
+    return {
+        id,
+        statusText,
+        statusCode: statusCodeFromText(statusText),
+        vendorRa: raw.vendorRa || null,
+        serialNumber: raw.serial || null,
+        panels: raw.panels,
+        actions: raw.actions,
+        notes: raw.notes.map(({fields, links}) => ({
+            submittedBy: fields['Submitted By'] ?? null,
+            status: fields['Status'] ?? null,
+            visibleTo: fields['Visible to'] ? fields['Visible to'].split(',').map(s => s.trim()).filter(Boolean) : [],
+            updated: normalisePortalTime(fields['Updated']),
+            updatedRaw: fields['Updated'] ?? null,
+            notes: fields['Notes'] ?? '',
+            attachments: links.filter(l => l.label === 'Attachment').map(l => ({name: l.name, url: l.url})),
+        })),
+        fetchedAt: new Date().toISOString(),
+    };
+}

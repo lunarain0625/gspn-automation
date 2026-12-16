@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node --env-file=.env src/server/index.js",
     "start": "node src/server/index.js",
-    "test:gspn": "node --env-file=.env src/tests/test-runner.js"
+    "test:gspn": "node --env-file=.env src/tests/test-runner.js",
+    "dev:solvup": "node --env-file=.env src/solvup/dev-server.js"
   },
   "dependencies": {
     "express": "^4.21.2",

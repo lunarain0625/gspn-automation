@@ -1,5 +1,6 @@
 import express from 'express';
 import gspnRoutes from './routes/gspn.routes.js';
+import solvupRoutes from '../solvup/server/solvup.routes.js';
 import {restoreSessionsOnStartup} from '../automation/gspn-client.js';
 
 // 某个任务里漏接的 Promise 拒绝不能把整个服务带走：一崩溃 fly 就重启，两个 GSPN 会话全掉，
@@ -13,6 +14,8 @@ const PORT = process.env.PORT || 3001;
 
 app.use(express.json());
 
+// Solvup 门户（plan B）先挂：/internal/solvup/* 不进 GSPN 的路由
+app.use('/internal/solvup', solvupRoutes);
 app.use('/internal', gspnRoutes);
 
 app.get('/health', (req, res) => {

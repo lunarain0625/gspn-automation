@@ -1,0 +1,235 @@
+/**
+ * Solvup 门户（apps.solvup.com）的 Playwright 客户端：plan B，Solvup API 不能用时 main-app 改走这里。
+ *
+ * 跟 GSPN 完全分开：自己的浏览器、自己的会话、自己的账号（Settings → Solvup portal account）、
+ * 自己的失败现场目录（debug-solvup/）。只共用 automation/utils/progress.js 的步骤计时。
+ *
+ * 门户只要账号密码（没有 MFA），会话丢了就自动重新登录，所以会话只放在内存里。
+ * 一次只跑一个任务（排队），一个页面来回用。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import {chromium} from 'playwright';
+import {getSolvupCredentials, forgetSolvupCredentials} from './utils/credentials.js';
+import {startActivity, runWithActivity, finishActivity, describeActivity, step} from '../automation/utils/progress.js';
+
+export const SOLVUP_BASE = 'https://apps.solvup.com';
+
+const CONFIG = {
+    defaultTimeoutMs: 30000,
+    debugDir: 'debug-solvup',
+    debugKeep: 20,
+    /** 空闲时隔多久碰一下门户，免得会话过期（过期了也会自动重登，这只是省一次登录） */
+    keepAliveMs: 15 * 60 * 1000,
+};
+
+export class SolvupError extends Error {
+    constructor(message, code = 'SOLVUP_ERROR') {
+        super(message);
+        this.code = code;
+    }
+}
+
+class SolvupClient {
+    constructor(config) {
+        this.config = config;
+        this.browser = null;
+        this.context = null;
+        this.page = null;
+        this.queue = Promise.resolve();
+        this.loggedIn = false;
+        this.username = null;
+        this.lastLoginAt = null;
+        this.lastError = null;
+        this.activity = null;
+        this.lastActivity = null;
+        this.keepAliveTimer = null;
+    }
+
+    getState() {
+        return {
+            loggedIn: this.loggedIn,
+            username: this.username,
+            lastLoginAt: this.lastLoginAt,
+            lastError: this.lastError,
+            activity: {current: describeActivity(this.activity), last: describeActivity(this.lastActivity)},
+        };
+    }
+
+    async ensurePage() {
+        if (!this.browser || !this.browser.isConnected()) {
+            this.browser = await chromium.launch({
+                headless: process.env.PLAYWRIGHT_HEADLESS !== 'false',
+                args: ['--no-sandbox', '--disable-setuid-sandbox'],
+            });
+            this.context = null;
+        }
+        if (!this.context) {
+            this.context = await this.browser.newContext({acceptDownloads: true, viewport: {width: 1400, height: 900}});
+            this.page = null;
+            this.loggedIn = false;
+        }
+        if (!this.page || this.page.isClosed()) {
+            this.page = await this.context.newPage();
+            this.page.setDefaultTimeout(this.config.defaultTimeoutMs);
+            // 门户偶尔弹原生 confirm / alert：记下来再点掉，免得卡死整个任务
+            this.page.on('dialog', async dialog => {
+                console.log(`[solvup] dialog (${dialog.type()}): ${dialog.message()}`);
+                this.lastDialog = dialog.message();
+                await dialog.accept().catch(() => {});
+            });
+        }
+        return this.page;
+    }
+
+    /** 当前页是不是登录页（没登录访问任何页面都会被跳到 /login） */
+    static onLoginPage(page) {
+        return /\/login(\b|$)/.test(new URL(page.url()).pathname);
+    }
+
+    /** 登录后的 "Important" 隐私声明，点 Continue（Harry 2026-12-17 同意脚本自动点） */
+    async dismissDisclaimer(page) {
+        const modal = page.locator('#disclaimer_modal');
+        if (await modal.isVisible().catch(() => false)) {
+            await modal.locator('button.continue').click().catch(() => {});
+            await modal.waitFor({state: 'hidden', timeout: 5000}).catch(() => {});
+        }
+    }
+
+    async login(page) {
+        step('Login');
+        const creds = await getSolvupCredentials();
+        if (!creds.username || !creds.password) {
+            throw new SolvupError('No Solvup portal account: save it in GEEKDESK Settings → Solvup portal account', 'NO_CREDENTIALS');
+        }
+        if (!SolvupClient.onLoginPage(page)) await page.goto(`${SOLVUP_BASE}/login`, {waitUntil: 'domcontentloaded'});
+
+        // 密码连错几次后门户会要验证码（表单里一直有个隐藏的 captcha 字段），先不自动处理，交给人登录一次
+        if (await page.locator('#UserCaptchaCode').isVisible().catch(() => false)) {
+            throw new SolvupError('Solvup asks for a captcha on login (too many failed attempts?). Log in once by hand at apps.solvup.com, then retry.', 'CAPTCHA_REQUIRED');
+        }
+
+        await page.fill('#UserIdentifier', creds.username);
+        await page.fill('#UserPassword', creds.password);
+        await Promise.all([
+            page.waitForLoadState('domcontentloaded'),
+            page.click('#loginForm'),
+        ]);
+        await page.waitForLoadState('networkidle', {timeout: 15000}).catch(() => {});
+
+        if (SolvupClient.onLoginPage(page)) {
+            const msg = (await page.locator('.alert, .message, #flashMessage, .error-message').allInnerTexts().catch(() => []))
+                .map(t => t.trim()).filter(Boolean).join(' / ');
+            forgetSolvupCredentials();
+            const captcha = await page.locator('#UserCaptchaCode').isVisible().catch(() => false);
+            throw new SolvupError(`Solvup: ${msg || 'still on the login page'} — login as ${creds.username}${captcha ? ' (captcha now required)' : ''}`,
+                captcha ? 'CAPTCHA_REQUIRED' : 'LOGIN_FAILED');
+        }
+
+        await this.dismissDisclaimer(page);
+        this.loggedIn = true;
+        this.username = creds.username;
+        this.lastLoginAt = new Date().toISOString();
+        console.log(`🔐 Solvup portal: logged in as ${creds.username} (${creds.source})`);
+    }
+
+    /** 打开一个门户地址；被跳到登录页就登录后再开一次 */
+    async open(page, url) {
+        await page.goto(url, {waitUntil: 'domcontentloaded'});
+        if (SolvupClient.onLoginPage(page)) {
+            this.loggedIn = false;
+            await this.login(page);
+            await page.goto(url, {waitUntil: 'domcontentloaded'});
+            if (SolvupClient.onLoginPage(page)) throw new SolvupError(`Solvup sent us back to the login page right after logging in (${url})`, 'LOGIN_FAILED');
+        }
+        await this.dismissDisclaimer(page);
+        return page;
+    }
+
+    /**
+     * 跑一个门户任务：排队（一次一个）→ 计时 / 记步骤 → 失败存现场。
+     * fn(page, client) 自己用 client.open() 开页面（会自动处理登录）。
+     */
+    run(task, fn) {
+        const job = async () => {
+            const activity = startActivity(task);
+            this.activity = activity;
+            let ok = false;
+            try {
+                const page = await this.ensurePage();
+                const result = await runWithActivity(activity, () => fn(page, this));
+                ok = true;
+                this.lastError = null;
+                return result;
+            } catch (error) {
+                const stepLabel = activity.step;
+                if (!(error instanceof SolvupError) || !/\[step:/.test(error.message)) {
+                    error.message = `${error.message} [step: ${stepLabel}]`;
+                }
+                this.lastError = {task, message: error.message, at: new Date().toISOString()};
+                error.debugArtifact = await this.captureFailureArtifacts(task, error);
+                // 浏览器崩了 / 页面关了：下次重建
+                if (!this.browser?.isConnected()) { this.browser = null; this.context = null; this.page = null; this.loggedIn = false; }
+                throw error;
+            } finally {
+                this.lastActivity = finishActivity(activity, ok);
+                this.activity = null;
+                this.scheduleKeepAlive();
+            }
+        };
+        const result = this.queue.then(job, job);
+        this.queue = result.catch(() => {});
+        return result;
+    }
+
+    scheduleKeepAlive() {
+        clearTimeout(this.keepAliveTimer);
+        if (!this.loggedIn) return;
+        this.keepAliveTimer = setTimeout(() => {
+            this.run('keep-alive', async (page, client) => {
+                await client.open(page, `${SOLVUP_BASE}/requests/lists`);
+            }).catch(err => console.warn('[solvup] keep-alive failed:', err.message));
+        }, this.config.keepAliveMs);
+        this.keepAliveTimer.unref?.();
+    }
+
+    async logout() {
+        clearTimeout(this.keepAliveTimer);
+        const close = async () => {
+            if (this.context) await this.context.close().catch(() => {});
+            this.context = null;
+            this.page = null;
+            this.loggedIn = false;
+            this.username = null;
+        };
+        const result = this.queue.then(close, close);
+        this.queue = result.catch(() => {});
+        return result;
+    }
+
+    /** 失败现场：整页截图 + HTML + 错误信息，存 debug-solvup/，经 /internal/solvup/debug 取回 */
+    async captureFailureArtifacts(label, error) {
+        try {
+            const page = this.page;
+            if (!page || page.isClosed()) return null;
+            const dir = this.config.debugDir;
+            fs.mkdirSync(dir, {recursive: true});
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const base = `${stamp}_${label}`.replace(/[^A-Za-z0-9_-]/g, '_');
+            await page.screenshot({path: path.join(dir, `${base}.png`), fullPage: true}).catch(e => console.warn('⚠️ screenshot failed:', e.message));
+            fs.writeFileSync(path.join(dir, `${base}.html`), await page.content().catch(() => '<!-- unavailable -->'));
+            fs.writeFileSync(path.join(dir, `${base}.json`), JSON.stringify({
+                label, message: error?.message ?? String(error), stack: error?.stack ?? null, at: new Date().toISOString(), url: page.url(),
+            }, null, 2));
+            const files = fs.readdirSync(dir).map(name => ({name, time: fs.statSync(path.join(dir, name)).mtimeMs})).sort((a, b) => b.time - a.time);
+            for (const file of files.slice(this.config.debugKeep * 3)) fs.unlinkSync(path.join(dir, file.name));
+            console.error(`📸 Solvup failure artifacts: ${base}.png / .html`);
+            return base;
+        } catch (e) {
+            console.warn('⚠️ Could not capture Solvup failure artifacts:', e.message);
+            return null;
+        }
+    }
+}
+
+export const solvupClient = new SolvupClient(CONFIG);
