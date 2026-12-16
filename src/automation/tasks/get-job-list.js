@@ -238,7 +238,28 @@ const KNOWN_STATUS_CODES = new Set(Object.values(STATUS_CODE_BY_LABEL));
  * 详细搜索：时间窗（按 Request Date，最长 31 天）内指定状态的 SO，两个 ASC 账号都查。
  * 例：statuses=['ST040'] 查已交付的（快速搜索的 ALL / ST035 不含交付后的单）。
  */
-export async function getJobsByStatus(businessPage, {from, to, statuses = CANCELLED_STATUSES} = {}) {
+/** 调试用（只读）：详细搜索的表单字段、页面提示、弹窗，看清楚搜索为什么查不到 */
+async function snapshotSearchPage(rightFrame) {
+    return rightFrame.locator('body').evaluate(() => {
+        const fields = [];
+        const els = document.querySelectorAll('input, select');
+        for (let i = 0; i < els.length; i++) {
+            const el = els[i];
+            if (!el.name || el.type === 'hidden' && !/date|status|reason|search|page|asc/i.test(el.name)) continue;
+            const f = {name: el.name, type: el.type, value: el.value};
+            if (el.tagName === 'SELECT') {
+                const opts = [];
+                for (let j = 0; j < Math.min(el.options.length, 12); j++) opts.push(el.options[j].value + '=' + el.options[j].text.trim());
+                f.options = opts;
+            }
+            fields.push(f);
+        }
+        const fn = typeof window.displaySearch === 'function' ? String(window.displaySearch).slice(0, 3000) : null;
+        return {fields, text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 1500), displaySearch: fn};
+    });
+}
+
+export async function getJobsByStatus(businessPage, {from, to, statuses = CANCELLED_STATUSES, debug = false} = {}) {
     const bad = statuses.filter((s) => !KNOWN_STATUS_CODES.has(s));
     if (!statuses.length || bad.length) {
         throw new Error(`❌ Unknown GSPN status code(s): ${bad.join(', ') || '(none given)'}`);
@@ -265,8 +286,17 @@ export async function getJobsByStatus(businessPage, {from, to, statuses = CANCEL
         let parsed = 0;
 
         for (let page = 1; page <= DETAILED_MAX_PAGES; page++) {
+            const dialogs = [];
+            const onDialog = (dialog) => { dialogs.push(dialog.message()); };
+            if (debug) businessPage.on('dialog', onDialog);
+            const before = debug ? await snapshotSearchPage(rightFrame).catch((e) => ({error: e.message})) : null;
             await runDetailedSearch(businessPage, rightFrame, status2, fromStr, toStr, page);
             const result = await parseResultTable(rightFrame);
+            if (debug) {
+                businessPage.off('dialog', onDialog);
+                const after = await snapshotSearchPage(rightFrame).catch((e) => ({error: e.message}));
+                return {success: true, debug: {status2, fromStr, toStr, before, after: {fields: after.fields, text: after.text}, dialogs, result: {total: result.total, n: result.jobs.length, error: result.error}}};
+            }
 
             if (result.error) throw new Error(`❌ ${result.error} (status2=${status2})`);
 

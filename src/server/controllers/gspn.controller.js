@@ -593,6 +593,7 @@ export async function getJobsByStatusController(req, res) {
             from: typeof from === 'string' && from ? from : undefined,
             to: typeof to === 'string' && to ? to : undefined,
             statuses: list,
+            debug: req.query.debug === '1',
         });
         return res.json(result);
     } catch (error) {
