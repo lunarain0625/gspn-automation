@@ -8,6 +8,7 @@ import {solvupClient, SolvupError} from '../solvup-client.js';
 import {getSolvupCase} from '../tasks/get-case.js';
 import {listSolvupCases, LIST_TYPES} from '../tasks/list-cases.js';
 import {exportSolvupCases} from '../tasks/export-cases.js';
+import {setSolvupReference} from '../tasks/set-reference.js';
 
 const DEBUG_DIR = 'debug-solvup';
 const DEBUG_FILE_PATTERN = /^[A-Za-z0-9_-]+\.(png|html|json)$/;
@@ -16,7 +17,7 @@ const CLOSED_CODES = new Set(['12', '26', '30', '31', '32', '33', '35', '36']);
 
 function fail(res, error) {
     const status = error instanceof SolvupError
-        ? ({BAD_INPUT: 400, NOT_FOUND: 404, NO_CREDENTIALS: 409, CAPTCHA_REQUIRED: 409}[error.code] ?? 502)
+        ? ({BAD_INPUT: 400, NOT_FOUND: 404, NOT_AVAILABLE: 409, NO_CREDENTIALS: 409, CAPTCHA_REQUIRED: 409}[error.code] ?? 502)
         : 502;
     console.error('[solvup]', error.message);
     return res.status(status).json({success: false, message: error.message, code: error.code ?? 'ERROR', debugArtifact: error.debugArtifact ?? null});
@@ -72,6 +73,16 @@ export async function solvupExportController(req, res) {
         const data = await solvupClient.run('export-csv', (page, client) => exportSolvupCases(page, client));
         const rows = req.query.active === '1' ? data.rows.filter(r => !CLOSED_CODES.has(String(r.StatusCode))) : data.rows;
         res.json({success: true, fileName: data.fileName, total: data.count, count: rows.length, rows, fetchedAt: data.fetchedAt});
+    } catch (error) {
+        fail(res, error);
+    }
+}
+
+/** POST /case/:id/reference {reference}：填 Repair Reference Number（SO） */
+export async function solvupSetReferenceController(req, res) {
+    try {
+        const data = await solvupClient.run(`reference-${req.params.id}`, (page, client) => setSolvupReference(page, client, req.params.id, req.body?.reference));
+        res.json({success: true, data});
     } catch (error) {
         fail(res, error);
     }
