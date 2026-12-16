@@ -578,3 +578,25 @@ export async function getCancelledJobsController(req, res) {
         return res.status(500).json({success: false, message: error.message});
     }
 }
+
+/**
+ * GET /internal/get-jobs-by-status?statuses=ST040[,ST035]&from=YYYY-MM-DD&to=YYYY-MM-DD
+ * 详细搜索（按 Request Date），窗口最长 31 天，默认最近 30 天。只读。
+ */
+export async function getJobsByStatusController(req, res) {
+    try {
+        const {from, to, statuses} = req.query;
+        const list = typeof statuses === 'string' ? statuses.split(',').map((s) => s.trim()).filter(Boolean) : [];
+        if (!list.length) return res.status(400).json({success: false, message: 'statuses is required, e.g. ST040'});
+        await gspnQueryClient.init();
+        const result = await gspnQueryClient.getJobsByStatus({
+            from: typeof from === 'string' && from ? from : undefined,
+            to: typeof to === 'string' && to ? to : undefined,
+            statuses: list,
+        });
+        return res.json(result);
+    } catch (error) {
+        console.error('getJobsByStatusController error:', error);
+        return res.status(500).json({success: false, message: error.message});
+    }
+}

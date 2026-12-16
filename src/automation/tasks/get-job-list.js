@@ -216,7 +216,7 @@ async function runDetailedSearch(businessPage, rightFrame, status2, fromStr, toS
         w.displaySearch(page, 0);
     }, {status2, fromStr, toStr, page});
 
-    // 详细搜索（取消单，目前没有调用方）保持原来的等法
+    // 详细搜索（取消单 / 按状态查）保持原来的等法
     const loading = rightFrame.locator('#progressloading');
     await loading.waitFor({state: 'visible', timeout: 3000}).catch(() => {});
     await loading.waitFor({state: 'hidden', timeout: 30000}).catch(() => {});
@@ -229,6 +229,21 @@ async function runDetailedSearch(businessPage, rightFrame, status2, fromStr, toS
  * 以前被 get-job-status 映射成 GOOD_DELIVERED 丢掉了。
  */
 export async function getCancelledJobs(businessPage, {from, to} = {}) {
+    return getJobsByStatus(businessPage, {from, to, statuses: CANCELLED_STATUSES});
+}
+
+const KNOWN_STATUS_CODES = new Set(Object.values(STATUS_CODE_BY_LABEL));
+
+/**
+ * 详细搜索：时间窗（按 Request Date，最长 31 天）内指定状态的 SO，两个 ASC 账号都查。
+ * 例：statuses=['ST040'] 查已交付的（快速搜索的 ALL / ST035 不含交付后的单）。
+ */
+export async function getJobsByStatus(businessPage, {from, to, statuses = CANCELLED_STATUSES} = {}) {
+    const bad = statuses.filter((s) => !KNOWN_STATUS_CODES.has(s));
+    if (!statuses.length || bad.length) {
+        throw new Error(`❌ Unknown GSPN status code(s): ${bad.join(', ') || '(none given)'}`);
+    }
+
     const toDate = to ? new Date(to) : new Date();
     const fromDate = from ? new Date(from) : new Date(toDate.getTime() - 30 * 86400000);
     const days = Math.round((toDate - fromDate) / 86400000);
@@ -245,7 +260,7 @@ export async function getCancelledJobs(businessPage, {from, to} = {}) {
     const jobsByVendorRa = new Map();
     const summary = {};
 
-    for (const status2 of CANCELLED_STATUSES) {
+    for (const status2 of statuses) {
         let total = null;
         let parsed = 0;
 

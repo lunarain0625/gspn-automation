@@ -17,7 +17,7 @@ import {getJobInfo} from "./tasks/get-job-info.js";
 import {uploadJobAttachments} from "./tasks/upload-job-attachments.js";
 import {searchPartsByModel} from "./tasks/search-parts-by-model.js";
 import {getJobSheet} from "./tasks/get-job-sheet.js";
-import {getJobList, getCancelledJobs} from "./tasks/get-job-list.js";
+import {getJobList, getCancelledJobs, getJobsByStatus} from "./tasks/get-job-list.js";
 import {resetJob} from "./tasks/reset-job.js";
 import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
 import {getDefaultCredentials} from './utils/credentials.js';
@@ -494,6 +494,19 @@ class GspnClient {
         } finally {
             this.isBusy = false;
             await this.keepAliveOnce('[getCancelledJobs]');
+        }
+    }
+
+    /** 列出时间窗内指定状态的 SO（例：ST040 已交付），只读。 */
+    async getJobsByStatus(query) {
+        this.isBusy = true;
+        try {
+            return await this.withBusinessPage(async (businessPage) => {
+                return await getJobsByStatus(businessPage, query);
+            }, 'getJobsByStatus');
+        } finally {
+            this.isBusy = false;
+            await this.keepAliveOnce('[getJobsByStatus]');
         }
     }
 
