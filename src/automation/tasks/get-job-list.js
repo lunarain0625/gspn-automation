@@ -376,12 +376,24 @@ export async function findJobsByAscJobNo(businessPage, ascJobNos) {
         await rightFrame.locator('#service_order_no').fill('');
         await rightFrame.locator('[name="asc_job_no"]').fill(ascJobNo);
         await rightFrame.locator('select[name="asc_code"]').selectOption('').catch(() => {});
-        await searchAndWait(businessPage, rightFrame, () => rightFrame.getByRole('link', {name: 'Unique Search'}).click());
+        const dialogs = [];
+        const onDialog = (dialog) => { dialogs.push(dialog.message()); };
+        businessPage.on('dialog', onDialog);
+        // 跟 find-job 一样：结果是 Ajax 填进表格的，以出现 Edit 链接为准（搜不到就等满 10 秒）
+        await rightFrame.getByRole('link', {name: 'Unique Search'}).click();
+        await rightFrame.getByRole('link', {name: 'Edit'}).first().waitFor({state: 'visible', timeout: 10000}).catch(() => {});
+        businessPage.off('dialog', onDialog);
         const result = await parseResultTable(rightFrame);
+        const pageText = result.jobs.length ? null : await rightFrame.locator('body').evaluate(() => {
+            const t = document.getElementById('searchContentTableBody');
+            return (t ? 'tbody: ' + t.innerText : 'no tbody; ' + document.body.innerText.slice(-800)).replace(/\s+/g, ' ').slice(0, 800);
+        }).catch(() => null);
         results.push({
             ascJobNo,
             total: result.total,
             error: result.error ?? null,
+            dialogs,
+            pageText,
             jobs: result.jobs.map((job) => ({
                 ...job,
                 status: STATUS_CODE_BY_LABEL[job.statusText] ?? null,
