@@ -8,7 +8,7 @@ import {
     addPartsController,
     getDeviceController, gspnStateController, gspnLoginController, gspnLogoutController, getJobStatusController,
     getJobInfoController, getJobSheetController, searchPartsByModelController, gspnLoginCaptchaController,
-    debugListController, debugFileController, getJobListController, getCancelledJobsController, getJobsByStatusController
+    debugListController, debugFileController, getJobListController, getCancelledJobsController, getJobsByStatusController, findJobsByAscJobNoController
 } from '../controllers/gspn.controller.js';
 import {requireApiKey} from '../middleware/auth.middleware.js';
 
@@ -26,6 +26,7 @@ router.get('/get-job-status', getJobStatusController);
 router.get('/get-job-list', getJobListController);
 router.get('/get-cancelled-jobs', getCancelledJobsController);
 router.get('/get-jobs-by-status', getJobsByStatusController);
+router.get('/find-jobs-by-asc-job-no', findJobsByAscJobNoController);
 router.get('/get-job-info', getJobInfoController);
 router.get('/get-job-sheet', getJobSheetController);
 

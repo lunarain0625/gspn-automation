@@ -362,3 +362,32 @@ export async function getJobList(businessPage, statusFilters = STATUS_FILTERS) {
         jobs: [...jobsByVendorRa.values()],
     };
 }
+
+
+/**
+ * 按 ASC Job No 逐个 Unique Search（不限状态 / 日期，已交付的也能搜到），只读。
+ * 例：Solvup 单在 GSPN 里开活用的 ASC Job No 是 SOLVUP<单号>，对不上平台时拿它查 GSPN 实际状态。
+ * 注：详细搜索（getJobsByStatus）GSPN 限制日期跨度（超了弹 "Please check Date :"），status2 下拉也是空的，目前不可用。
+ */
+export async function findJobsByAscJobNo(businessPage, ascJobNos) {
+    const rightFrame = await openServiceOrderManagementLight(businessPage);
+    const results = [];
+    for (const ascJobNo of ascJobNos) {
+        await rightFrame.locator('#service_order_no').fill('');
+        await rightFrame.locator('[name="asc_job_no"]').fill(ascJobNo);
+        await rightFrame.locator('select[name="asc_code"]').selectOption('').catch(() => {});
+        await searchAndWait(businessPage, rightFrame, () => rightFrame.getByRole('link', {name: 'Unique Search'}).click());
+        const result = await parseResultTable(rightFrame);
+        results.push({
+            ascJobNo,
+            total: result.total,
+            error: result.error ?? null,
+            jobs: result.jobs.map((job) => ({
+                ...job,
+                status: STATUS_CODE_BY_LABEL[job.statusText] ?? null,
+                reason: job.reasonText ? (REASON_CODE_BY_LABEL[job.reasonText] ?? null) : null,
+            })),
+        });
+    }
+    return {success: true, results};
+}
