@@ -369,10 +369,13 @@ export async function getJobList(businessPage, statusFilters = STATUS_FILTERS) {
  * 例：Solvup 单在 GSPN 里开活用的 ASC Job No 是 SOLVUP<单号>，对不上平台时拿它查 GSPN 实际状态。
  * 注：详细搜索（getJobsByStatus）GSPN 限制日期跨度（超了弹 "Please check Date :"），status2 下拉也是空的，目前不可用。
  */
-export async function findJobsByAscJobNo(businessPage, ascJobNos) {
+export async function findJobsByAscJobNo(businessPage, ascJobNos, {account} = {}) {
     const rightFrame = await openServiceOrderManagementLight(businessPage);
-    // Unique Search 必须选一个 Ship-to-Branch（--ALL-- 会弹 "Please Input the Ship-to-Branch"），两个账号各搜一次
-    const accounts = await rightFrame.locator('select[name="asc_code"] option').evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean));
+    // Unique Search 必须选一个 Ship-to-Branch（--ALL-- 会弹 "Please Input the Ship-to-Branch"），默认每个账号各搜一次；
+    // 传 account 只搜那一个（建活都在 0003898099，另一个是 B2B 买配件用的）
+    const allAccounts = await rightFrame.locator('select[name="asc_code"] option').evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean));
+    if (account && !allAccounts.includes(account)) throw new Error(`❌ Unknown Ship-to-Branch account ${account} (have ${allAccounts.join(', ')})`);
+    const accounts = account ? [account] : allAccounts;
     const results = [];
     for (const ascJobNo of ascJobNos) {
         const entry = {ascJobNo, jobs: [], dialogs: [], notes: []};

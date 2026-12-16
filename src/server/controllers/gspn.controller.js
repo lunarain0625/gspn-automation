@@ -604,7 +604,7 @@ export async function getJobsByStatusController(req, res) {
 
 
 /**
- * GET /internal/find-jobs-by-asc-job-no?nos=SOLVUP123,SOLVUP456（最多 80 个）
+ * GET /internal/find-jobs-by-asc-job-no?nos=SOLVUP123,SOLVUP456（最多 80 个）[&account=0003898099 只搜这个账号]
  * 按 ASC Job No 逐个 Unique Search，任何状态都能搜到。只读。
  */
 export async function findJobsByAscJobNoController(req, res) {
@@ -612,7 +612,8 @@ export async function findJobsByAscJobNoController(req, res) {
         const nos = typeof req.query.nos === 'string' ? req.query.nos.split(',').map((s) => s.trim()).filter(Boolean) : [];
         if (!nos.length || nos.length > 80) return res.status(400).json({success: false, message: 'nos: 1-80 ASC Job Nos, comma separated'});
         await gspnQueryClient.init();
-        return res.json(await gspnQueryClient.findJobsByAscJobNo(nos));
+        const account = typeof req.query.account === 'string' && req.query.account ? req.query.account : undefined;
+        return res.json(await gspnQueryClient.findJobsByAscJobNo(nos, {account}));
     } catch (error) {
         console.error('findJobsByAscJobNoController error:', error);
         return res.status(500).json({success: false, message: error.message});

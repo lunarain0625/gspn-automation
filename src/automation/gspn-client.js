@@ -498,11 +498,11 @@ class GspnClient {
     }
 
     /** 按 ASC Job No 逐个 Unique Search（任何状态），只读。 */
-    async findJobsByAscJobNo(ascJobNos) {
+    async findJobsByAscJobNo(ascJobNos, options) {
         this.isBusy = true;
         try {
             return await this.withBusinessPage(async (businessPage) => {
-                return await findJobsByAscJobNo(businessPage, ascJobNos);
+                return await findJobsByAscJobNo(businessPage, ascJobNos, options);
             }, 'findJobsByAscJobNo');
         } finally {
             this.isBusy = false;
