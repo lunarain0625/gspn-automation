@@ -1,4 +1,3 @@
-import {clickUntilVisible} from "../utils/ui-helper.js";
 
 function getRightContentsFrame(businessPage) {
     return businessPage.locator('iframe[name="rightContents"]').contentFrame();
@@ -30,24 +29,27 @@ export async function findJob(businessPage, data) {
             .click();
     }
 
+    // 点菜单会让 rightContents 重新加载搜索页。2026-12-16 线上：号码填进去后页面才重载完，把框清空了，
+    // 3 次 Unique Search 都被 GSPN 回 "Input the Service Order No…"。所以先等重载完，并且每次点搜索前确认框里有号码。
+    const reloaded = businessPage.waitForEvent('framenavigated', {predicate: f => f.name() === 'rightContents', timeout: 8000}).catch(() => null);
     await leftMenuScrollFrame.getByRole('cell', {
         name: 'Service Order Management Light',
         exact: true
     }).click();
+    if (await reloaded) await rightContentsFrame.locator('#service_order_no').waitFor({state: 'visible', timeout: 10000}).catch(() => {});
 
-    await rightContentsFrame.locator('#service_order_no').fill(data.vendorRa);
-
+    const soInput = rightContentsFrame.locator('#service_order_no');
     const searchLink = rightContentsFrame.getByRole('link', {name: 'Unique Search'});
     const editLink = rightContentsFrame.getByRole('link', {name: 'Edit'});
 
-    await clickUntilVisible({
-        trigger: searchLink,
-        target: editLink,
-        page: businessPage,
-        maxAttempts: 3,
-        actionLabel: `Search service order ${data.vendorRa}`,
-        readyTimeoutMs: 5000
-    })
+    let found = false;
+    for (let attempt = 1; attempt <= 3 && !found; attempt++) {
+        if ((await soInput.inputValue().catch(() => '')) !== data.vendorRa) await soInput.fill(data.vendorRa);
+        await searchLink.click({timeout: 5000}).catch(error => console.warn(`⚠️ Unique Search click failed (attempt ${attempt}): ${error.message.split('\n')[0]}`));
+        found = await editLink.waitFor({state: 'visible', timeout: 6000}).then(() => true).catch(() => false);
+        if (!found) console.log(`⏱️ Search service order ${data.vendorRa}: no result after attempt ${attempt}`);
+    }
+    if (!found) throw new Error(`Step "Search service order ${data.vendorRa}" did not complete after 3 attempts`);
 
     // Edit 偶尔点了没反应（2026-12-11 线上、12-14 本地各一次：8 秒内详情页没出来）。
     // 但 GSPN 慢的时候点是点上了，只是详情页要 6 秒以上才回来（12-15 实测），这时再点一次反而要多等 5 秒点击超时。
