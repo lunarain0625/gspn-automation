@@ -12,6 +12,7 @@ import {setSolvupReference} from '../tasks/set-reference.js';
 import {markReceived, acceptResolution, createQuote, rectify, sendToStore} from '../tasks/change-status.js';
 import {addSolvupNote} from '../tasks/add-note.js';
 import {dispatchAuspost} from '../tasks/dispatch-auspost.js';
+import {getCourierDocument} from '../tasks/courier-document.js';
 
 const DEBUG_DIR = 'debug-solvup';
 const DEBUG_FILE_PATTERN = /^[A-Za-z0-9_-]+\.(png|html|json)$/;
@@ -110,6 +111,18 @@ export const solvupRectifyController = writeController('rectify', rectify);
 export const solvupSendController = writeController('send', sendToStore);
 export const solvupNoteController = writeController('note', addSolvupNote);
 export const solvupDispatchAuspostController = writeController('dispatch-auspost', dispatchAuspost);
+
+/** 快递面单 / manifest 原样返回 PDF */
+export async function solvupCourierDocumentController(req, res) {
+    try {
+        const doc = await solvupClient.run(`${req.params.kind}-${req.params.shipmentId}`, (page, client) => getCourierDocument(page, client, req.params.shipmentId, req.params.kind));
+        res.set('Content-Type', doc.contentType);
+        res.set('Content-Disposition', `inline; filename="${doc.kind}-${doc.shipmentId}.pdf"`);
+        res.send(doc.data);
+    } catch (error) {
+        fail(res, error);
+    }
+}
 
 export function solvupDebugListController(req, res) {
     if (!fs.existsSync(DEBUG_DIR)) return res.json({success: true, files: []});

@@ -67,7 +67,26 @@ export async function getSolvupCase(page, client, caseId) {
         // 寄回门店用哪种方式（只在 34 Ready for dispatch 时页面上有快递下拉）：门户按零售商只放出能用的选项
         const courierSelect = document.querySelector('#courier-selector select') ?? document.querySelector('#form_replace [name="data[Request][courier_id]"]');
         const couriers = courierSelect ? [...courierSelect.options].filter(o => o.value).map(o => ({value: o.value, text: o.textContent.trim()})) : null;
-        return {heading, panels, notes, vendorRa, serial, actions, couriers, title: document.title};
+        // 快递面板 "Courier service tracking (Store to Repairer / Repairer to Store)"：Solvup 约的快递（Auspost），带面单 / manifest
+        const shipments = [...document.querySelectorAll('.panel')].map(p => {
+            const heading = (p.querySelector('.panel-heading')?.innerText ?? '').trim();
+            const m = heading.match(/Courier service tracking \((.+?)\)/i);
+            if (!m) return null;
+            const body = (p.querySelector('.panel-body') ?? p).innerText;
+            const field = (label) => body.match(new RegExp(`${label}\\s*:\\s*(.+)`, 'i'))?.[1].trim() ?? null;
+            const href = (re) => [...p.querySelectorAll('a')].map(a => a.getAttribute('href') || '').find(h => re.test(h)) ?? null;
+            const label = href(/render_courier_label\/\d+/);
+            const manifest = href(/render_courier_manifest\/\d+/);
+            return {
+                direction: /repairer to store/i.test(m[1]) ? 'toStore' : /store to repairer/i.test(m[1]) ? 'toRepairer' : m[1],
+                bookingDate: field('Booking date'), courier: field('Courier'), cost: field('Cost'),
+                trackingNumber: field('Tracking number'), consignmentId: field('Consignment Id'), pickupId: field('Adhoc Pickup Id'),
+                courierStatus: field('Auspost Status') ?? field('Status'),
+                shipmentId: Number((label ?? manifest ?? '').match(/(\d+)$/)?.[1]) || null,
+                hasLabel: !!label, hasManifest: !!manifest,
+            };
+        }).filter(Boolean);
+        return {heading, panels, notes, vendorRa, serial, actions, couriers, shipments, title: document.title};
     });
 
     if (!raw.heading) {
@@ -84,6 +103,7 @@ export async function getSolvupCase(page, client, caseId) {
         panels: raw.panels,
         actions: raw.actions,
         dispatch: dispatchMode(raw.couriers),
+        shipments: raw.shipments,
         notes: raw.notes.map(({fields, links}) => ({
             submittedBy: fields['Submitted By'] ?? null,
             status: fields['Status'] ?? null,
