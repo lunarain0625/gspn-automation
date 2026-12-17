@@ -12,10 +12,10 @@ process.on('unhandledRejection', reason => {
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-app.use(express.json());
 
 // Solvup 门户（plan B）先挂：/internal/solvup/* 不进 GSPN 的路由
 app.use('/internal/solvup', solvupRoutes);
+app.use(express.json());
 app.use('/internal', gspnRoutes);
 
 app.get('/health', (req, res) => {

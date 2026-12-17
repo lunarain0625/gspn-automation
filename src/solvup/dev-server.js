@@ -8,7 +8,6 @@ import solvupRoutes from './server/solvup.routes.js';
 
 const app = express();
 const PORT = process.env.SOLVUP_DEV_PORT || 3002;
-app.use(express.json());
 app.use('/internal/solvup', solvupRoutes);
 app.get('/health', (req, res) => res.json({ok: true, service: 'solvup-dev'}));
 app.listen(PORT, () => console.log(`🧪 Solvup portal dev server on http://localhost:${PORT} (headless=${process.env.PLAYWRIGHT_HEADLESS !== 'false'})`));

@@ -9,6 +9,8 @@ import {getSolvupCase} from '../tasks/get-case.js';
 import {listSolvupCases, LIST_TYPES} from '../tasks/list-cases.js';
 import {exportSolvupCases} from '../tasks/export-cases.js';
 import {setSolvupReference} from '../tasks/set-reference.js';
+import {markReceived, acceptResolution, createQuote, rectify, sendToStore} from '../tasks/change-status.js';
+import {addSolvupNote} from '../tasks/add-note.js';
 
 const DEBUG_DIR = 'debug-solvup';
 const DEBUG_FILE_PATTERN = /^[A-Za-z0-9_-]+\.(png|html|json)$/;
@@ -17,7 +19,7 @@ const CLOSED_CODES = new Set(['12', '26', '30', '31', '32', '33', '35', '36']);
 
 function fail(res, error) {
     const status = error instanceof SolvupError
-        ? ({BAD_INPUT: 400, NOT_FOUND: 404, NOT_AVAILABLE: 409, NO_CREDENTIALS: 409, CAPTCHA_REQUIRED: 409}[error.code] ?? 502)
+        ? ({BAD_INPUT: 400, NOT_FOUND: 404, NOT_AVAILABLE: 409, NOT_SAVED: 502, PARTIAL: 502, NO_CREDENTIALS: 409, CAPTCHA_REQUIRED: 409}[error.code] ?? 502)
         : 502;
     console.error('[solvup]', error.message);
     return res.status(status).json({success: false, message: error.message, code: error.code ?? 'ERROR', debugArtifact: error.debugArtifact ?? null});
@@ -87,6 +89,25 @@ export async function solvupSetReferenceController(req, res) {
         fail(res, error);
     }
 }
+
+/** 写操作统一包一层：排队跑、失败带 [step] 和现场 */
+function writeController(name, task) {
+    return async (req, res) => {
+        try {
+            const data = await solvupClient.run(`${name}-${req.params.id}`, (page, client) => task(page, client, req.params.id, req.body ?? {}));
+            res.json({success: true, data});
+        } catch (error) {
+            fail(res, error);
+        }
+    };
+}
+
+export const solvupReceivedController = writeController('received', markReceived);
+export const solvupAcceptController = writeController('accept', acceptResolution);
+export const solvupQuoteController = writeController('quote', createQuote);
+export const solvupRectifyController = writeController('rectify', rectify);
+export const solvupSendController = writeController('send', sendToStore);
+export const solvupNoteController = writeController('note', addSolvupNote);
 
 export function solvupDebugListController(req, res) {
     if (!fs.existsSync(DEBUG_DIR)) return res.json({success: true, files: []});
