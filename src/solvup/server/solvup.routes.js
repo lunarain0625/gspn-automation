@@ -4,7 +4,7 @@ import {
     solvupStateController, solvupLoginController, solvupLogoutController,
     solvupCaseController, solvupListController, solvupExportController,
     solvupDebugListController, solvupDebugFileController, solvupSetReferenceController,
-    solvupReceivedController, solvupAcceptController, solvupQuoteController, solvupRectifyController, solvupSendController, solvupNoteController,
+    solvupReceivedController, solvupAcceptController, solvupQuoteController, solvupRectifyController, solvupSendController, solvupNoteController, solvupDispatchAuspostController,
 } from './solvup.controller.js';
 
 /** Solvup 门户（plan B），挂在 /internal/solvup 下，跟 GSPN 的路由分开 */
@@ -28,6 +28,7 @@ router.post('/case/:id/accept', solvupAcceptController);       // 4 → 8  {refe
 router.post('/case/:id/quote', solvupQuoteController);         // 4/6 → 5 {parts, labour, freight, reference, notes}
 router.post('/case/:id/rectify', solvupRectifyController);     // 8 → 34 {outcome, faults, faultSource, notes}
 router.post('/case/:id/send', solvupSendController);           // 34 → 9 {courier, connote, notes}
+router.post('/case/:id/dispatch-auspost', solvupDispatchAuspostController); // 34 → 9 自动约 Auspost {length,width,height,weight,goodsValue?,pickupArea?}
 router.post('/case/:id/note', solvupNoteController);           // {notes, files:[{name,data}], visibleToStore, visibleToVendor, sendEmail}
 
 router.get('/debug', solvupDebugListController);

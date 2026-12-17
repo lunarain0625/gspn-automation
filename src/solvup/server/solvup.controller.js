@@ -11,6 +11,7 @@ import {exportSolvupCases} from '../tasks/export-cases.js';
 import {setSolvupReference} from '../tasks/set-reference.js';
 import {markReceived, acceptResolution, createQuote, rectify, sendToStore} from '../tasks/change-status.js';
 import {addSolvupNote} from '../tasks/add-note.js';
+import {dispatchAuspost} from '../tasks/dispatch-auspost.js';
 
 const DEBUG_DIR = 'debug-solvup';
 const DEBUG_FILE_PATTERN = /^[A-Za-z0-9_-]+\.(png|html|json)$/;
@@ -19,7 +20,7 @@ const CLOSED_CODES = new Set(['12', '26', '30', '31', '32', '33', '35', '36']);
 
 function fail(res, error) {
     const status = error instanceof SolvupError
-        ? ({BAD_INPUT: 400, NOT_FOUND: 404, NOT_AVAILABLE: 409, NOT_SAVED: 502, PARTIAL: 502, NO_CREDENTIALS: 409, CAPTCHA_REQUIRED: 409}[error.code] ?? 502)
+        ? ({BAD_INPUT: 400, NOT_FOUND: 404, NOT_AVAILABLE: 409, NOT_SAVED: 502, PARTIAL: 502, BOOKING_FAILED: 502, BOOKING_UNKNOWN: 502, NO_CREDENTIALS: 409, CAPTCHA_REQUIRED: 409}[error.code] ?? 502)
         : 502;
     console.error('[solvup]', error.message);
     return res.status(status).json({success: false, message: error.message, code: error.code ?? 'ERROR', debugArtifact: error.debugArtifact ?? null});
@@ -108,6 +109,7 @@ export const solvupQuoteController = writeController('quote', createQuote);
 export const solvupRectifyController = writeController('rectify', rectify);
 export const solvupSendController = writeController('send', sendToStore);
 export const solvupNoteController = writeController('note', addSolvupNote);
+export const solvupDispatchAuspostController = writeController('dispatch-auspost', dispatchAuspost);
 
 export function solvupDebugListController(req, res) {
     if (!fs.existsSync(DEBUG_DIR)) return res.json({success: true, files: []});
