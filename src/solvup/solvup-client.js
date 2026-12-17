@@ -21,7 +21,20 @@ const CONFIG = {
     debugKeep: 20,
     /** 空闲时隔多久碰一下门户，免得会话过期（过期了也会自动重登，这只是省一次登录） */
     keepAliveMs: 15 * 60 * 1000,
+    /** 一个任务最多跑多久（Export CSV 约 1.5–4 分钟）；超了强制结束、换新页面，免得整个队列被一个卡死的任务堵住 */
+    taskTimeoutMs: 6 * 60 * 1000,
+    /** 失败现场（截图 + HTML）最多花多久；页面卡在加载中时 page.content() 会一直等 */
+    artifactTimeoutMs: 20 * 1000,
 };
+
+/** promise 超时就抛错（原来的 promise 继续在后台跑，结果被丢掉） */
+function withTimeout(promise, ms, message) {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new SolvupError(message, 'TASK_TIMEOUT')), ms); timer.unref?.(); }),
+    ]).finally(() => clearTimeout(timer));
+}
 
 export class SolvupError extends Error {
     constructor(message, code = 'SOLVUP_ERROR') {
@@ -170,7 +183,8 @@ class SolvupClient {
             let ok = false;
             try {
                 const page = await this.ensurePage();
-                const result = await runWithActivity(activity, () => fn(page, this));
+                const result = await withTimeout(runWithActivity(activity, () => fn(page, this)), this.config.taskTimeoutMs,
+                    `Solvup task ${task} took longer than ${this.config.taskTimeoutMs / 60000} min`);
                 ok = true;
                 this.lastError = null;
                 return result;
@@ -180,9 +194,16 @@ class SolvupClient {
                     error.message = `${error.message} [step: ${stepLabel}]`;
                 }
                 this.lastError = {task, message: error.message, at: new Date().toISOString()};
-                error.debugArtifact = await this.captureFailureArtifacts(task, error);
+                error.debugArtifact = await withTimeout(this.captureFailureArtifacts(task, error), this.config.artifactTimeoutMs, 'artifacts')
+                    .catch(() => { console.warn('⚠️ Solvup failure artifacts skipped (page not responding)'); return null; });
                 // 浏览器崩了 / 页面关了：下次重建
                 if (!this.browser?.isConnected()) { this.browser = null; this.context = null; this.page = null; this.loggedIn = false; }
+                // 超时（导航卡住 / 任务卡死）：这个页面可能还停在半路，关掉，下个任务用新页面（同一个 context，会话还在）
+                else if (error?.name === 'TimeoutError' || error?.code === 'TASK_TIMEOUT') {
+                    const stale = this.page;
+                    this.page = null;
+                    await withTimeout(stale?.close() ?? Promise.resolve(), 10000, 'close').catch(() => {});
+                }
                 throw error;
             } finally {
                 this.lastActivity = finishActivity(activity, ok);
