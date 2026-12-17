@@ -64,7 +64,10 @@ export async function getSolvupCase(page, client, caseId) {
                 button: text(submit) || submit?.value || null,
             };
         }).filter(a => a.targetStatus.length);
-        return {heading, panels, notes, vendorRa, serial, actions, title: document.title};
+        // 寄回门店用哪种方式（只在 34 Ready for dispatch 时页面上有快递下拉）：门户按零售商只放出能用的选项
+        const courierSelect = document.querySelector('#courier-selector select') ?? document.querySelector('#form_replace [name="data[Request][courier_id]"]');
+        const couriers = courierSelect ? [...courierSelect.options].filter(o => o.value).map(o => ({value: o.value, text: o.textContent.trim()})) : null;
+        return {heading, panels, notes, vendorRa, serial, actions, couriers, title: document.title};
     });
 
     if (!raw.heading) {
@@ -80,6 +83,7 @@ export async function getSolvupCase(page, client, caseId) {
         serialNumber: raw.serial || null,
         panels: raw.panels,
         actions: raw.actions,
+        dispatch: dispatchMode(raw.couriers),
         notes: raw.notes.map(({fields, links}) => ({
             submittedBy: fields['Submitted By'] ?? null,
             status: fields['Status'] ?? null,
@@ -91,4 +95,17 @@ export async function getSolvupCase(page, client, caseId) {
         })),
         fetchedAt: new Date().toISOString(),
     };
+}
+
+/**
+ * 寄回门店的方式：auto = 只有 "Automated Courier Booking"（Solvup 用门店的 Auspost 账号约 StarTrack，不填运单号）；
+ * manual = 只有快递列表（我们出面单再填运单号）；both = 两种都有；null = 页面上没有快递下拉（不在 34）。
+ * 实测：JB Hi-Fi 的单是 manual，The Good Guys 的单是 auto（2026-12-17）。
+ */
+export function dispatchMode(couriers) {
+    if (!couriers) return null;
+    const isAuto = (c) => /automated courier booking/i.test(c.text);
+    const auto = couriers.some(isAuto);
+    const manual = couriers.filter(c => !isAuto(c));
+    return {mode: auto && manual.length ? 'both' : auto ? 'auto' : manual.length ? 'manual' : null, couriers: manual};
 }
