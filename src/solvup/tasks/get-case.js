@@ -112,9 +112,36 @@ export async function getSolvupCase(page, client, caseId) {
             updatedRaw: fields['Updated'] ?? null,
             notes: fields['Notes'] ?? '',
             attachments: links.filter(l => l.label === 'Attachment').map(l => ({name: l.name, url: l.url})),
+            // 提交报价表单那一条 note 带金额行（Labour: $88.00 / Quote: $88.00 …），页面上只在 note 里有
+            quote: noteQuote(fields),
+            extra: Object.fromEntries(Object.entries(fields).filter(([k]) => !NOTE_FIELDS.has(k))),
         })),
         fetchedAt: new Date().toISOString(),
     };
+}
+
+const NOTE_FIELDS = new Set(['Submitted By', 'Status', 'Visible to', 'Updated', 'Notes', 'Attachment']);
+
+/** "$1,234.50" → 1234.5；不是金额 → null */
+function money(v) {
+    if (v == null || !/\d/.test(v)) return null;
+    const n = Number(String(v).replace(/[^0-9.-]/g, ''));
+    return Number.isFinite(n) ? n : null;
+}
+
+/** note 里的报价金额行；没有报价行 → null */
+export function noteQuote(fields) {
+    const pick = (re) => {
+        const k = Object.keys(fields).find(key => re.test(key.trim()));
+        return k ? money(fields[k]) : null;
+    };
+    const q = {
+        parts: pick(/^parts?$/i),
+        labour: pick(/^labou?r$/i),
+        freight: pick(/^(freight|shipping|postage)$/i),
+        total: pick(/^(quote|total|quote total)$/i),
+    };
+    return Object.values(q).some(v => v != null) ? q : null;
 }
 
 /**
