@@ -13,6 +13,7 @@ import {markReceived, acceptResolution, createQuote, rectify, sendToStore} from 
 import {addSolvupNote} from '../tasks/add-note.js';
 import {dispatchAuspost} from '../tasks/dispatch-auspost.js';
 import {getCourierDocument} from '../tasks/courier-document.js';
+import {getNoteAttachment} from '../tasks/note-attachment.js';
 
 const DEBUG_DIR = 'debug-solvup';
 const DEBUG_FILE_PATTERN = /^[A-Za-z0-9_-]+\.(png|html|json)$/;
@@ -119,6 +120,18 @@ export async function solvupCourierDocumentController(req, res) {
         res.set('Content-Type', doc.contentType);
         res.set('Content-Disposition', `inline; filename="${doc.kind}-${doc.shipmentId}.pdf"`);
         res.send(doc.data);
+    } catch (error) {
+        fail(res, error);
+    }
+}
+
+/** note 附件原样返回 */
+export async function solvupNoteAttachmentController(req, res) {
+    try {
+        const file = await solvupClient.run(`attachment ${req.query.path}`, (page, client) => getNoteAttachment(page, client, req.query.path));
+        res.set('Content-Type', file.contentType);
+        res.set('Content-Disposition', `inline; filename="${file.name.replace(/"/g, '')}"`);
+        res.send(file.data);
     } catch (error) {
         fail(res, error);
     }
