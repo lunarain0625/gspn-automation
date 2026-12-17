@@ -33,7 +33,8 @@ export async function setSolvupReference(page, client, caseId, reference) {
 
     step('Check reference');
     await client.open(page, `${SOLVUP_BASE}/requests/view/${id}`);
-    const after = (await page.locator('[name="data[Request][vendor_ra]"]').inputValue().catch(() => '')).trim();
+    // 有的状态（如 2）页面上有两个同名框，另一个藏在改状态表单里；只读填 SO 表单里的那个
+    const after = (await page.locator('form[action*="/requests/update_ra/"] [name="data[Request][vendor_ra]"]').first().inputValue().catch(() => '')).trim();
     if (after !== ref) {
         throw new SolvupError(`Solvup: reference on case ${id} is "${after}" after saving "${ref}"${flash ? ` (portal said: ${flash})` : ''}`, 'NOT_SAVED');
     }

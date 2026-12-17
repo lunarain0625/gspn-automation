@@ -51,7 +51,7 @@ export async function getSolvupCase(page, client, caseId) {
                 panels[title] = Object.assign({}, ...tables.map(t => readTable(t).fields));
             }
         }
-        const vendorRa = document.querySelector('[name="data[Request][vendor_ra]"]')?.value ?? null;
+        const vendorRa = (document.querySelector('form[action*="/requests/update_ra/"] [name="data[Request][vendor_ra]"]') ?? document.querySelector('[name="data[Request][vendor_ra]"]'))?.value ?? null;
         const serial = document.querySelector('[name="data[Request][serial_number]"]')?.value ?? null;
         // 这张单现在能提交哪些状态（门户按当前状态只放出能做的表单）
         const actions = [...document.querySelectorAll('form[action*="/requests/change_status/"]')].map(f => {
