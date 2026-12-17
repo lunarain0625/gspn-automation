@@ -30,6 +30,23 @@ export class SolvupError extends Error {
     }
 }
 
+/**
+ * 点提交按钮，等表单提交后的新页面真的打开（门户的表单都是普通 POST + 跳转）。
+ * 不能只等 waitForLoadState('domcontentloaded')：当前页本来就加载完了，它会立刻返回，
+ * 接着检查就还在旧页面上（fly.io 上登录就这样被误判失败过）。
+ */
+export async function submitAndWait(page, click, what = 'form', timeout = 60000) {
+    const navigated = page.waitForEvent('framenavigated', {predicate: (f) => f === page.mainFrame(), timeout});
+    await click();
+    try {
+        await navigated;
+    } catch {
+        throw new SolvupError(`Solvup: no new page ${timeout / 1000}s after submitting the ${what}`, 'NO_RESPONSE');
+    }
+    await page.waitForLoadState('domcontentloaded');
+    await page.waitForLoadState('networkidle', {timeout: 20000}).catch(() => {});
+}
+
 class SolvupClient {
     constructor(config) {
         this.config = config;
@@ -111,11 +128,7 @@ class SolvupClient {
 
         await page.fill('#UserIdentifier', creds.username);
         await page.fill('#UserPassword', creds.password);
-        await Promise.all([
-            page.waitForLoadState('domcontentloaded'),
-            page.click('#loginForm'),
-        ]);
-        await page.waitForLoadState('networkidle', {timeout: 15000}).catch(() => {});
+        await submitAndWait(page, () => page.click('#loginForm'), 'login form');
 
         if (SolvupClient.onLoginPage(page)) {
             const msg = (await page.locator('.alert, .message, #flashMessage, .error-message').allInnerTexts().catch(() => []))

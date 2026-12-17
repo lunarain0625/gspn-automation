@@ -3,7 +3,7 @@
  * = API 的 REPAIRER_REFERENCE。已经是这个值就不提交。提交后重新读一遍核对，对不上就报错。
  */
 import {step} from '../../automation/utils/progress.js';
-import {SOLVUP_BASE, SolvupError} from '../solvup-client.js';
+import {SOLVUP_BASE, SolvupError, submitAndWait} from '../solvup-client.js';
 
 async function flashText(page) {
     return (await page.locator('.alert, #flashMessage, .message, .error-message').allInnerTexts().catch(() => []))
@@ -28,11 +28,7 @@ export async function setSolvupReference(page, client, caseId, reference) {
     step('Save reference');
     await input.fill(ref);
     const form = page.locator('form[action*="/requests/update_ra/"]');
-    await Promise.all([
-        page.waitForLoadState('domcontentloaded'),
-        form.locator('[type=submit], button').first().click(),
-    ]);
-    await page.waitForLoadState('networkidle', {timeout: 15000}).catch(() => {});
+    await submitAndWait(page, () => form.locator('[type=submit], button').first().click(), 'reference form');
     const flash = await flashText(page);
 
     step('Check reference');

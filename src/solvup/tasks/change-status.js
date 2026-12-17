@@ -11,7 +11,7 @@
  * 填表提交 → 重新打开核对状态，没变就报错（带门户的提示原话）。
  */
 import {step} from '../../automation/utils/progress.js';
-import {SOLVUP_BASE, SolvupError} from '../solvup-client.js';
+import {SOLVUP_BASE, SolvupError, submitAndWait} from '../solvup-client.js';
 import {statusCodeFromText, SOLVUP_STATUS_TEXT} from '../utils/status-codes.js';
 
 async function readStatus(page) {
@@ -53,11 +53,7 @@ async function submitAndCheck(page, client, id, form, target) {
     step('Submit');
     const button = form.locator('[type=submit]').first();
     if (!(await button.count())) throw new SolvupError(`Solvup: no submit button on the form for case ${id}`, 'UNEXPECTED_PAGE');
-    await Promise.all([
-        page.waitForLoadState('domcontentloaded'),
-        button.click(),
-    ]);
-    await page.waitForLoadState('networkidle', {timeout: 20000}).catch(() => {});
+    await submitAndWait(page, () => button.click(), 'status form');
     const flash = await flashText(page);
 
     step('Check status');

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {step} from '../../automation/utils/progress.js';
-import {SOLVUP_BASE, SolvupError} from '../solvup-client.js';
+import {SOLVUP_BASE, SolvupError, submitAndWait} from '../solvup-client.js';
 import {getSolvupCase} from './get-case.js';
 
 /** 门户上传控件最多 5 个、每个 15MB */
@@ -84,11 +84,7 @@ export async function addSolvupNote(page, client, caseId, {notes, files = [], vi
         await setBox('data[Request][send_email]', sendEmail);
 
         step('Submit');
-        await Promise.all([
-            page.waitForLoadState('domcontentloaded'),
-            page.locator('input[type=submit][value="Add Note"]').first().click(),
-        ]);
-        await page.waitForLoadState('networkidle', {timeout: 20000}).catch(() => {});
+        await submitAndWait(page, () => page.locator('input[type=submit][value="Add Note"]').first().click(), 'note');
     } finally {
         if (temp) fs.rmSync(temp.dir, {recursive: true, force: true});
     }
