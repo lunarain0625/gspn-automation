@@ -173,6 +173,27 @@ class SolvupClient {
     }
 
     /**
+     * 用浏览器会话直接拉一个文件（附件 / 面单），不先开页面：开列表页确认登录很重（10–30 秒，还抢 GSPN 的 CPU）。
+     * 拉回来是登录页 = 会话过期，这时才开页面重登、再拉一次。
+     */
+    async fetchFile(page, url, timeout = 60000) {
+        const get = async () => {
+            const res = await page.context().request.get(url, {timeout});
+            const type = (res.headers()['content-type'] ?? '').split(';')[0];
+            const body = await res.body();
+            const loginPage = /\/login(\b|$)/.test(new URL(res.url()).pathname)
+                || (type === 'text/html' && /id="(UserIdentifier|UserPassword|loginForm)"/i.test(body.toString()));
+            return {res, type, body, loginPage};
+        };
+        let r = await get();
+        if (r.loginPage) {
+            await this.open(page, `${SOLVUP_BASE}/requests/lists`);
+            r = await get();
+        }
+        return r;
+    }
+
+    /**
      * 跑一个门户任务：排队（一次一个）→ 计时 / 记步骤 → 失败存现场。
      * fn(page, client) 自己用 client.open() 开页面（会自动处理登录）。
      */
