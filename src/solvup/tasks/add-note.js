@@ -52,8 +52,14 @@ export async function addSolvupNote(page, client, caseId, {notes, files = [], vi
         if (temp) {
             // 上传控件和 "Add Note" 按钮不在 <form> 标签里（用 form 属性挂上去的），按 id / 值在整页找
             const input = page.locator('#fileupload, input[type=file][name="files[]"]').first();
+            // 门户把上传的文件按服务器时间重命名、只精确到秒（20261218103107.jpg）：同一秒传的两张会同名，后一张覆盖前一张，
+            // 门店看到两张一样的图（2026-12-18 12741182）。每张之间隔开 1.5 秒，传完再核对名字没重复。
+            let lastDoneAt = 0;
+            const uploadedNames = () => page.locator('input#RequestUploadPath').inputValue().catch(() => '').then((v) => v.split(';').filter(Boolean));
             for (const [i, file] of temp.paths.entries()) {
                 step(`Upload ${i + 1}/${temp.paths.length}`);
+                const gap = 1500 - (Date.now() - lastDoneAt);
+                if (i > 0 && gap > 0) await page.waitForTimeout(gap);
                 // 门户脚本（/js/request_note_upload.js）：选了文件自动传到 /requests/attach_note_file，
                 // 成功后把服务器给的文件名追加进隐藏字段 #RequestUploadPath（; 分隔），提交 note 时靠它挂附件
                 const uploaded = page.waitForResponse(r => /\/requests\/attach_note_file/.test(r.url()), {timeout: 90000});
@@ -68,6 +74,12 @@ export async function addSolvupNote(page, client, caseId, {notes, files = [], vi
                 if (!ok) {
                     const err = (await page.locator('#files .text-danger').allInnerTexts().catch(() => [])).join(' / ');
                     throw new SolvupError(`Solvup: attachment ${i + 1} uploaded but the portal did not register it${err ? ` (${err})` : ''}`, 'UPLOAD_FAILED');
+                }
+                lastDoneAt = Date.now();
+                const names = await uploadedNames();
+                if (new Set(names).size < names.length) {
+                    // 不提交：提交了门店就会看到重复的图
+                    throw new SolvupError(`Solvup: attachment ${i + 1} got the same file name as an earlier one (${names.at(-1)}), so it would replace it — note not added`, 'UPLOAD_FAILED');
                 }
             }
         }
