@@ -109,7 +109,7 @@ export async function acceptResolution(page, client, caseId, {reference, notes, 
 }
 
 /** 4 / 6 → 5：消费者责任，报价（金额字符串或数字，总额 = 三项相加） */
-export async function createQuote(page, client, caseId, {parts, labour, freight, reference, notes, reason} = {}) {
+export async function createQuote(page, client, caseId, {parts, labour, freight, reference, notes, reason, dryRun} = {}) {
     const id = checkId(caseId);
     if (!notes) throw new SolvupError('Notes are required', 'BAD_INPUT');
     const amounts = [parts, labour, freight].map(v => Number(v ?? 0));
@@ -129,6 +129,15 @@ export async function createQuote(page, client, caseId, {parts, labour, freight,
     await fillIfVisible(form.locator('[name="data[Request][quote_total]"]'), money(total));
     await fillIfVisible(form.locator('[name="data[Request][repairer_reference_number]"]'), reference);
     await form.locator('[name="data[Request][notes]"]').fill(String(notes));
+    if (dryRun) {
+        // 演练：填好不提交，返回看得见的字段和截图（报价是对门店的正式报价，先核对再真发）
+        const filled = await form.evaluate(f => [...f.querySelectorAll('input,select,textarea')]
+            .filter(e => e.type !== 'hidden' && e.offsetParent !== null && (e.type !== 'radio' || e.checked))
+            .map(e => ({name: e.name, tag: e.tagName.toLowerCase(), type: e.type, value: e.value,
+                options: e.tagName === 'SELECT' ? [...e.options].map(o => o.value + '=' + o.text.trim()) : undefined})));
+        const shot = await form.screenshot().catch(() => null);
+        return {id, dryRun: true, changed: false, total: money(total), filled, screenshot: shot ? `data:image/png;base64,${shot.toString('base64')}` : null};
+    }
     const res = await submitAndCheck(page, client, id, form, 5);
     return {id, to: 5, changed: true, channel: 'portal', total: money(total), ...res};
 }
