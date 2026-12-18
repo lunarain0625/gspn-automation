@@ -48,7 +48,7 @@ export class SolvupError extends Error {
  * 不能只等 waitForLoadState('domcontentloaded')：当前页本来就加载完了，它会立刻返回，
  * 接着检查就还在旧页面上（fly.io 上登录就这样被误判失败过）。
  */
-export async function submitAndWait(page, click, what = 'form', timeout = 60000) {
+export async function submitAndWait(page, click, what = 'form', timeout = 60000, {idle = true} = {}) {
     const navigated = page.waitForEvent('framenavigated', {predicate: (f) => f === page.mainFrame(), timeout});
     await click();
     try {
@@ -56,8 +56,13 @@ export async function submitAndWait(page, click, what = 'form', timeout = 60000)
     } catch {
         throw new SolvupError(`Solvup: no new page ${timeout / 1000}s after submitting the ${what}`, 'NO_RESPONSE');
     }
+    // 分开计时：上一步 = Solvup 服务器处理提交（存 + 发邮件），这一步 = 加载跳转后的页面
+    step('Load page after submit');
     await page.waitForLoadState('domcontentloaded');
-    await page.waitForLoadState('networkidle', {timeout: 20000}).catch(() => {});
+    if (idle) {
+        step('Wait for page to settle');
+        await page.waitForLoadState('networkidle', {timeout: 20000}).catch(() => {});
+    }
 }
 
 class SolvupClient {

@@ -96,7 +96,8 @@ export async function addSolvupNote(page, client, caseId, {notes, files = [], vi
         await setBox('data[Request][send_email]', sendEmail);
 
         step('Submit');
-        await submitAndWait(page, () => page.locator('input[type=submit][value="Add Note"]').first().click(), 'note');
+        // 跳回的详情页只要 HTML 到了就能读 notes（开单也只等 domcontentloaded），不等页面上的统计脚本等跑完
+        await submitAndWait(page, () => page.locator('input[type=submit][value="Add Note"]').first().click(), 'note', 60000, {idle: false});
     } finally {
         if (temp) fs.rmSync(temp.dir, {recursive: true, force: true});
     }
