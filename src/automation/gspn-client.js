@@ -697,14 +697,21 @@ class GspnClient {
         }
     }
 
+    /**
+     * 每个任务开始前都要开一次首页确认登录还在。查询 client 会同时跑几个任务（查价 + 对账 + 查机器），
+     * 各自对同一个页面 goto main.jsp 会互相打断（"interrupted by another navigation"，2026-12-18 查价一下失败 12 个）：
+     * 同时来的检查共用一次。
+     */
     async checkSessionAlive() {
-        const alive = await this.isDashboard(this.page);
-
-        if (!alive) {
-            this.businessPage = null;
-        }
-
-        return alive;
+        if (this.sessionCheck) return this.sessionCheck;
+        this.sessionCheck = (async () => {
+            const alive = await this.isDashboard(this.page);
+            if (!alive) {
+                this.businessPage = null;
+            }
+            return alive;
+        })().finally(() => { this.sessionCheck = null; });
+        return this.sessionCheck;
     }
 
     /** 打开首页，看是不是还登录着（被踢回登录页 = 会话没了） */
@@ -1014,10 +1021,14 @@ class GspnClient {
         if (this.isBusy || this.isLoggingIn || (this.inflight ?? 0) > 0 || !this.page || this.page.isClosed()) return;
 
         try {
-            await this.page.goto(this.config.dashboardUrl, {
-                waitUntil: 'domcontentloaded'
-            });
+            // 跟任务开头的登录检查共用（同时开首页会互相打断）
+            await this.checkSessionAlive();
             console.log('🫀 keep alive: dashboard refreshed');
+            // 刷首页的这几秒里可能有任务开始了：它正在用业务页，别关
+            if ((this.inflight ?? 0) > 0 || this.isBusy) {
+                console.log('🫀 keep alive: a task started meanwhile, keeping the business page');
+                return;
+            }
 
             if (this.businessPage && !this.businessPage.isClosed()) {
                 try {
