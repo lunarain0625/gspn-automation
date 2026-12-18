@@ -19,7 +19,11 @@ export async function getSolvupCase(page, client, caseId) {
 
     step('Open case');
     await client.open(page, `${SOLVUP_BASE}/requests/view/${id}`);
+    return readSolvupCasePage(page, id);
+}
 
+/** 当前页就是这张单的详情页时直接读（比如加完 note 门户跳回详情页），省一次开页面（门户开一张单 8–11 秒） */
+export async function readSolvupCasePage(page, id) {
     step('Read case');
     const raw = await page.evaluate(() => {
         const text = (el) => (el?.innerText ?? '').replace(/ /g, ' ').trim();

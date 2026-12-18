@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {step} from '../../automation/utils/progress.js';
 import {SOLVUP_BASE, SolvupError, submitAndWait} from '../solvup-client.js';
-import {getSolvupCase} from './get-case.js';
+import {getSolvupCase, readSolvupCasePage} from './get-case.js';
 
 /** 门户上传控件最多 5 个、每个 15MB */
 const MAX_FILES = 5;
@@ -41,7 +41,7 @@ export async function addSolvupNote(page, client, caseId, {notes, files = [], vi
     const before = await getSolvupCase(page, client, id);
     const latest = before.notes[0];
     if (latest && norm(latest.notes) === norm(text) && latest.attachments.length >= files.length) {
-        return {id, changed: false, channel: 'already', note: latest};
+        return {id, changed: false, channel: 'already', note: latest, case: before};
     }
 
     const form = page.locator('form[action*="/requests/attach_note/"]');
@@ -102,7 +102,11 @@ export async function addSolvupNote(page, client, caseId, {notes, files = [], vi
     }
 
     step('Check note');
-    const after = await getSolvupCase(page, client, id);
+    // 提交后门户跳回这张单的详情页：直接读当前页，不再开一次（2026-12-18 一条 note 要 40 秒，其中 11 秒是重开核对）
+    const onCase = (() => { try { return new URL(page.url()).pathname.replace(/\/+$/, '') === `/requests/view/${id}`; } catch { return false; } })();
+    const after = onCase
+        ? await readSolvupCasePage(page, id).catch(() => getSolvupCase(page, client, id))
+        : await getSolvupCase(page, client, id);
     const added = after.notes.find(n => norm(n.notes) === norm(text));
     if (!added || after.notes.length <= before.notes.length) {
         throw new SolvupError(`Solvup: the note is not on case ${id} after submitting (notes ${before.notes.length} → ${after.notes.length})`, 'NOT_SAVED');
@@ -110,5 +114,6 @@ export async function addSolvupNote(page, client, caseId, {notes, files = [], vi
     if (added.attachments.length < files.length) {
         throw new SolvupError(`Solvup: the note was added to case ${id} but with ${added.attachments.length} of ${files.length} attachments`, 'PARTIAL');
     }
-    return {id, changed: true, channel: 'portal', note: added};
+    // 把读到的整张单带回去：平台用它存 notes，不用再开一次单（又是 10 秒）
+    return {id, changed: true, channel: 'portal', note: added, case: after};
 }
