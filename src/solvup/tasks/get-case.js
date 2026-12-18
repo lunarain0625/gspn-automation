@@ -116,6 +116,8 @@ export async function readSolvupCasePage(page, id) {
             updatedRaw: fields['Updated'] ?? null,
             notes: fields['Notes'] ?? '',
             attachments: links.filter(l => l.label === 'Attachment').map(l => ({name: l.name, url: l.url})),
+            // 其他带链接的栏（寄回门店那条 note 的 Consignment 运单号 → 快递查询页）
+            links: links.filter(l => l.label !== 'Attachment').map(l => ({label: l.label, name: l.name, url: l.url})),
             // 提交报价表单那一条 note 带金额行（Labour: $88.00 / Quote: $88.00 …），页面上只在 note 里有
             quote: noteQuote(fields),
             extra: Object.fromEntries(Object.entries(fields).filter(([k]) => !NOTE_FIELDS.has(k))),
