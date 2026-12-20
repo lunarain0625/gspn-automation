@@ -25,6 +25,15 @@ function browserInfo(c) {
     }
 }
 
+/** Playwright 在 Node 里为这个浏览器留着的对象，按类型计数（Request / Response / Frame …）：页面开几天，这些会不会一直攒着 */
+function playwrightObjects(c) {
+    const objects = c?.browser?._connection?._objects;
+    if (!objects) return null;
+    const by = {};
+    for (const o of objects.values()) by[o._type] = (by[o._type] ?? 0) + 1;
+    return {total: objects.size, ...Object.fromEntries(Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 12))};
+}
+
 export function memoryReport() {
     const m = process.memoryUsage();
     const h = v8.getHeapStatistics();
@@ -34,6 +43,7 @@ export function memoryReport() {
         node: {rss: mb(m.rss), heapUsed: mb(m.heapUsed), heapTotal: mb(m.heapTotal), external: mb(m.external), arrayBuffers: mb(m.arrayBuffers),
             heapLimit: mb(h.heap_size_limit), detachedContexts: h.number_of_detached_contexts},
         browsers: {workflow: browserInfo(gspnClient), query: browserInfo(gspnQueryClient), solvup: browserInfo(solvupClient)},
+        playwrightObjects: {workflow: playwrightObjects(gspnClient), query: playwrightObjects(gspnQueryClient), solvup: playwrightObjects(solvupClient)},
     };
 }
 
@@ -46,7 +56,7 @@ export async function heapSnapshotController(req, res) {
     if (busy) return res.status(409).json({success: false, message: 'A task is running; try again in a minute'});
     const avail = availableMb();
     const used = mb(process.memoryUsage().heapUsed);
-    if (avail != null && avail < used * 2 + 100) return res.status(409).json({success: false, message: `Not enough free memory for a snapshot (${avail} MB free, heap ${used} MB)`});
+    if (avail != null && avail < used + 60) return res.status(409).json({success: false, message: `Not enough free memory for a snapshot (${avail} MB free, heap ${used} MB)`});
     const file = `/tmp/heap-${new Date().toISOString().replace(/[:.]/g, '-')}.heapsnapshot`;
     const t = Date.now();
     v8.writeHeapSnapshot(file);
@@ -57,6 +67,7 @@ export function startMemoryLog() {
     setInterval(() => {
         const r = memoryReport();
         const b = Object.entries(r.browsers).map(([k, v]) => `${k} ${v ? `${v.contexts}c/${v.pages}p` : '-'}`).join(', ');
-        console.log(`📊 memory: up ${r.uptimeHours}h, available ${r.availableMb} MB, node rss ${r.node.rss} heap ${r.node.heapUsed}/${r.node.heapTotal} ext ${r.node.external} buf ${r.node.arrayBuffers} detached ${r.node.detachedContexts}; ${b}`);
+        const objs = Object.entries(r.playwrightObjects).map(([k, v]) => `${k} ${v ? v.total : '-'}`).join(', ');
+        console.log(`📊 memory: up ${r.uptimeHours}h, available ${r.availableMb} MB, node rss ${r.node.rss} heap ${r.node.heapUsed}/${r.node.heapTotal} ext ${r.node.external} buf ${r.node.arrayBuffers} detached ${r.node.detachedContexts}; ${b}; playwright objects ${objs}`);
     }, 30 * 60_000).unref();
 }
