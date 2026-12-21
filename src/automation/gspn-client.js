@@ -51,6 +51,9 @@ const LOGIN_SELECTORS = {
     captchaResponse: '#recaptcha_response_field'
 };
 
+/** 首页最多用这么久就换新的（在保活里做），释放 Playwright 留在 Node 里的对象 */
+const MAIN_PAGE_MAX_AGE_MS = 30 * 60_000;
+
 class GspnClient {
     constructor(config = CONFIG, name = 'client') {
         this.config = config;
@@ -1021,6 +1024,7 @@ class GspnClient {
         if (this.isBusy || this.isLoggingIn || (this.inflight ?? 0) > 0 || !this.page || this.page.isClosed()) return;
 
         try {
+            await this.refreshMainPageIfOld();
             // 跟任务开头的登录检查共用（同时开首页会互相打断）
             await this.checkSessionAlive();
             console.log('🫀 keep alive: dashboard refreshed');
@@ -1048,6 +1052,33 @@ class GspnClient {
             this.businessPage = null;
             console.log('⚠️ keep alive failed');
         }
+    }
+
+    /**
+     * 首页开太久就换个新页面（同一个 context，登录还在）。Playwright 会把这个页面每次导航的 Frame、每个请求的
+     * Request / Response 一直留在 Node 内存里，关页面才释放；首页每次登录检查 / 保活都导航一次 main.jsp（frameset），
+     * 2026-12-21 实测一小时攒 2000 个对象，跑两天半把 1 GB 机器吃光。只在保活里、没任务时做。
+     */
+    async refreshMainPageIfOld() {
+        if (this.page !== this.mainPageRef) {
+            this.mainPageRef = this.page;
+            this.mainPageSince = Date.now();
+            return;
+        }
+        if (!this.context || !this.page || Date.now() - this.mainPageSince < MAIN_PAGE_MAX_AGE_MS) return;
+        const fresh = await this.context.newPage();
+        fresh.setDefaultTimeout(this.config.defaultTimeoutMs);
+        // 开新页的这一下有任务开始了：它可能正在用首页，这次不换
+        if ((this.inflight ?? 0) > 0 || this.isBusy || this.isLoggingIn) {
+            await fresh.close().catch(() => {});
+            return;
+        }
+        const old = this.page;
+        this.page = fresh;
+        this.mainPageRef = fresh;
+        this.mainPageSince = Date.now();
+        await old.close().catch(() => {});
+        console.log(`♻️ [${this.name}] main page replaced (releases what Playwright kept for the old one)`);
     }
 
     startKeepAlive() {

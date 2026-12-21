@@ -13,6 +13,9 @@ import {chromium} from 'playwright';
 import {getSolvupCredentials, forgetSolvupCredentials} from './utils/credentials.js';
 import {startActivity, runWithActivity, finishActivity, describeActivity, step} from '../automation/utils/progress.js';
 
+/** 页面最多用这么久就换新的，释放 Playwright 留在 Node 里的对象 */
+const PAGE_MAX_AGE_MS = 30 * 60_000;
+
 export const SOLVUP_BASE = 'https://apps.solvup.com';
 
 const CONFIG = {
@@ -104,8 +107,17 @@ class SolvupClient {
             this.page = null;
             this.loggedIn = false;
         }
+        // 同一个页面开太久，Playwright 会把它每次导航的 Frame / 每个请求的 Request、Response 一直留在 Node 内存里，
+        // 关页面才释放（2026-12-21 实测一小时攒 2000 个对象，堆每小时涨 20 多 MB，跑两天半把 1 GB 机器吃光）。
+        // 任务是一个个排队跑的，这里没人在用页面：开了超过 30 分钟就换个新的（同一个 context，登录还在）
+        if (this.page && !this.page.isClosed() && Date.now() - (this.pageSince ?? 0) > PAGE_MAX_AGE_MS) {
+            const old = this.page;
+            this.page = null;
+            await withTimeout(old.close(), 10000, 'close').catch(() => {});
+        }
         if (!this.page || this.page.isClosed()) {
             this.page = await this.context.newPage();
+            this.pageSince = Date.now();
             this.page.setDefaultTimeout(this.config.defaultTimeoutMs);
             // 门户偶尔弹原生 confirm / alert：记下来再点掉，免得卡死整个任务
             this.page.on('dialog', async dialog => {
