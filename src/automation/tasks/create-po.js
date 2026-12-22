@@ -26,7 +26,9 @@ export async function createPo(businessPage, data) {
         throw new Error('Failed to open Create PO popup after 5 attempts');
     }
     await poPage.locator('#progressloading').waitFor({state: 'hidden'});
-    await poPage.locator('input[name="poNo"]').fill(`${data.partsPoPrefix}${data.vendorRa}${data.partsPoForStock ? 'ST' : ''}`);
+    // PO 号 = 前缀 + SO + 后缀（ST = 库存；否则平台上手输的自定义后缀，main-app src/lib/po-number.ts 同样拼法）
+    const poSuffix = data.partsPoForStock ? 'ST' : String(data.partsPoSuffix || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 10);
+    await poPage.locator('input[name="poNo"]').fill(`${data.partsPoPrefix}${data.vendorRa}${poSuffix}`);
     const verifyButton = poPage.getByRole('link', {name: 'Verify'})
     const saveButton = poPage.getByRole('link', {name: 'Save'})
     // await clickUntilVisible(
