@@ -1,5 +1,6 @@
 import {readStatusAndReason} from "../utils/ui-helper.js";
 import {normalizeWarrantyResult} from "../utils/gspn-helper.js";
+import {readSawList} from "../utils/saw-list.js";
 
 export async function getJobInfo(businessPage) {
 
@@ -69,6 +70,9 @@ export async function getJobInfo(businessPage) {
 
     const {status, reason} = await readStatusAndReason(rightFrame);
 
+    // OW 单看 Samsung 有没有批全包（SAW/WER 标签），放最后读，读不到不影响上面的内容
+    const saw = warrantyType === 'OW' ? await readSawList(rightFrame) : null;
+
 
     return {
         success: true,
@@ -94,6 +98,7 @@ export async function getJobInfo(businessPage) {
         repairCode,
         partNos,
         status,
-        reason
+        reason,
+        saw
     };
 }
