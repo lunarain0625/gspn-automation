@@ -19,6 +19,7 @@ import {searchPartsByModel} from "./tasks/search-parts-by-model.js";
 import {getJobSheet} from "./tasks/get-job-sheet.js";
 import {getJobList, getCancelledJobs, getJobsByStatus, findJobsByAscJobNo} from "./tasks/get-job-list.js";
 import {resetJob} from "./tasks/reset-job.js";
+import {overwriteJobCustomer} from "./tasks/customer-popup.js";
 import {applyInspectionFee} from "./tasks/apply-inspection-fee.js";
 import {getDefaultCredentials} from './utils/credentials.js';
 import {describeActivity, finishActivity, runWithActivity, startActivity, step} from './utils/progress.js';
@@ -600,6 +601,21 @@ class GspnClient {
         } finally {
             this.isBusy = false;
             await this.keepAliveOnce("[updateJob]");
+        }
+    }
+
+    /** 工单客户的邮箱 / 地址改成平台的（管理员点 Overwrite GSPN） */
+    async updateCustomer(data) {
+        this.isBusy = true;
+        try {
+            return await this.withBusinessPage(async (businessPage) => {
+                step('Opening the job');
+                await findJob(businessPage, data);
+                return await overwriteJobCustomer(businessPage, data);
+            }, 'updateCustomer');
+        } finally {
+            this.isBusy = false;
+            await this.keepAliveOnce("[updateCustomer]");
         }
     }
 

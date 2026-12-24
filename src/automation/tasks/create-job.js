@@ -7,6 +7,8 @@ import {
     selectVisibleOptionById
 } from "../utils/ui-helper.js";
 import {step} from "../utils/progress.js";
+import {pickCustomer} from "../utils/customer.js";
+import {confirmCustomer, loadCustomer, loadedCustomer, syncCustomer} from "./customer-popup.js";
 import {formatGspnDate, isPhoneLockCase, normalizePhone, normalizeState, normalizeWarrantyResult} from "../utils/gspn-helper.js";
 
 function getLeftMenuScrollFrame(businessPage) {
@@ -187,10 +189,12 @@ export async function fillCustomerPopup(page2, data) {
 const normName = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
- * 按电话在客户弹窗里搜，找到同名客户就直接选它（Confirm 只是把客户填回工单，不在 GSPN 里写东西）。
+ * 按电话在客户弹窗里搜，找到同名客户就直接选它（Confirm 只是把客户填回工单）。
  * 以前每单都点 New，同名同电话的客户一再新建，GSPN 保存工单时就要验证码，脚本只好给名字加随机数字重来，
  * 留下一堆 "Tech35 Elite"（2026-12-11 查到一个电话 23 条）。
- * 返回 {reused: true, bp} 或 {reused: false, reason}；出错由调用方退回 New。
+ * 同名的有好几条时逐条看邮箱，优先用跟平台一致的那条（2026-12-24）；
+ * 老资料空着的邮箱 / 地址用平台的补上，不一样的不动、放在 customerCheck 里报回平台。
+ * 返回 {reused: true, bp, customerCheck} 或 {reused: false, reason}；出错由调用方退回 New。
  */
 export async function reuseExistingCustomer(page2, data) {
     const phone = normalizePhone(data.customerPhone);
@@ -212,45 +216,34 @@ export async function reuseExistingCustomer(page2, data) {
     }
 
     const names = await results.allInnerTexts().catch(() => []);
-    const index = names.findIndex(n => normName(n) === wanted);
+    const matches = names.flatMap((n, i) => (normName(n) === wanted ? [i] : []));
+    const index = matches[0] ?? -1;
     console.log(`👤 customer search ${phone}: ${names.length} found, ${index >= 0 ? `using "${names[index]}"` : 'no exact name match'}`);
     if (index < 0) return {reused: false, reason: `${names.length} customers with this phone, none named exactly "${wanted}"`};
 
     const link = results.nth(index);
-    const bp = (await link.getAttribute('href').catch(() => ''))?.match(/selectCustomer\("?(\d+)/)?.[1] ?? null;
+    const bpOf = async (i) => (await results.nth(i).getAttribute('href').catch(() => ''))?.match(/selectCustomer\("?(\d+)/)?.[1] ?? null;
+    let bp = await bpOf(index);
+    // 选中一条后列表就收起来了，别的同名客户的号码要先记下
+    const others = [];
+    if (data.customerEmail) for (const i of matches.slice(1, 6)) others.push(await bpOf(i));
     await link.click();
 
-    // 选中后弹窗切到客户详情，出现 Confirm
-    const confirmLinks = page2.getByRole('link', {name: 'Confirm'});
-    let confirm = null;
-    const until = Date.now() + 15000;
-    while (!confirm && Date.now() < until) {
-        confirm = await findFirstVisible(confirmLinks);
-        if (!confirm) await page2.waitForTimeout(150);
-    }
-    if (!confirm) throw new Error(`customer ${bp}: Confirm did not appear after selecting it`);
     // Confirm 依赖页面里的 jsonObj（客户详情的 Ajax 结果）；没加载完就点会无效
-    await page2.waitForFunction(
-        (expected) => typeof jsonObj !== 'undefined' && jsonObj?.dataLists?.[0]?.CONSUMER === expected,
-        bp, {timeout: 15000, polling: 150},
-    );
-    await loading.first().waitFor({state: 'hidden', timeout: 10000}).catch(() => {});
+    const candidates = [{bp, ...await loadedCustomer(page2, bp)}];
+    for (const no of others.filter(Boolean)) candidates.push({bp: no, ...await loadCustomer(page2, no)});
+    const chosen = pickCustomer(candidates, data.customerEmail);
+    if (candidates.at(-1) !== chosen) await loadCustomer(page2, chosen.bp);
+    if (candidates.length > 1) console.log(`👤 ${candidates.length} customers with this name, using ${chosen.bp}`);
+    bp = chosen.bp;
 
-    // 客户名下有预约单时 GSPN 会 confirm 问"要继续吗"——继续（不转预约单）
-    const onDialog = dialog => {
-        if (dialog.type() === 'confirm' && /prebooking/i.test(dialog.message())) dialog.accept().catch(() => {});
+    const customer = {
+        email: data.customerEmail, address: data.customerAddress, suburb: data.customerSuburb,
+        state: data.customerState, postCode: data.customerPostCode,
     };
-    page2.on('dialog', onDialog);
-    try {
-        // doConfirm 把客户填回工单、取一下时间，然后自己关窗口。
-        // 直接调页面自己的 doConfirm()：实测 Playwright 点这个 javascript: 链接窗口不关（2026-12-11）
-        const closed = page2.waitForEvent('close', {timeout: 15000});
-        await page2.evaluate(() => window.doConfirm()).catch(() => {}); // 窗口关掉时 evaluate 会报错，正常
-        await closed;
-    } finally {
-        page2.off('dialog', onDialog);
-    }
-    return {reused: true, bp};
+    const customerCheck = await syncCustomer(page2, bp, chosen, {customer});
+    await confirmCustomer(page2, bp);
+    return {reused: true, bp, customerCheck};
 }
 
 async function saveCustomerPopup(page2) {
@@ -529,6 +522,8 @@ async function createJobOnPage(businessPage, rightContentsFrame, data, repeat) {
         ascJobNo,
         serviceNo,
         // 存在 CaseAction.responsePayload 里，用来看复用老客户后还会不会要验证码
-        customer: {...customer, captcha: false}
+        customer: {reused: customer.reused, bp: customer.bp, reason: customer.reason, captcha: false},
+        // 补了哪些、哪些两边不一样：平台据此记时间线 / 提醒管理员
+        ...(customer.customerCheck ? {customerCheck: customer.customerCheck} : {})
     };
 }

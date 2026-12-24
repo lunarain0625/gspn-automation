@@ -277,6 +277,20 @@ export async function updateJobController(req, res) {
     }
 }
 
+export async function updateCustomerController(req, res) {
+    try {
+        const data = req.body;
+        if (!data?.vendorRa || !data?.customer || !data?.overwrite?.length) {
+            return res.status(400).json({success: false, message: 'vendorRa, customer and overwrite are required'});
+        }
+        await gspnClient.init();
+        return res.json(await gspnClient.updateCustomer(data));
+    } catch (error) {
+        console.error('updateCustomerController error:', error);
+        return res.status(500).json({success: false, message: error.message});
+    }
+}
+
 export async function addPartsController(req, res) {
     try {
         const data = req.body;

@@ -3,6 +3,7 @@ import {
     searchPartController,
     createJobController,
     updateJobController,
+    updateCustomerController,
     completeJobController,
     deliverGoodController,
     addPartsController,
@@ -18,6 +19,7 @@ router.post('/search-part', searchPartController);
 router.post('/search-parts-by-model', searchPartsByModelController);
 router.post('/create-job', createJobController);
 router.post('/update-job', updateJobController);
+router.post('/update-customer', updateCustomerController);
 router.post('/add-parts', addPartsController);
 router.post('/complete-job', completeJobController);
 router.post('/deliver-good', deliverGoodController);
